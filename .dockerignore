@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!apps
+!apps/**
+!packages
+!packages/**
+!scripts
+!scripts/**

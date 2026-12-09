@@ -1,0 +1,37 @@
+{
+  "name": "ichat-private-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12 <25"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node apps/server/main.mjs",
+    "migrate": "node apps/server/migrate.mjs",
+    "test": "node --test tests/protocol.test.mjs"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.0.1",
+    "dompurify": "^3.5.1",
+    "jsqr": "1.4.0",
+    "mammoth": "^1.13.1",
+    "openpgp": "6.3.3",
+    "pg": "8.23.1",
+    "qrcode": "1.5.4",
+    "tencentcloud-sdk-nodejs-sms": "4.1.354",
+    "web-push": "4.0.0",
+    "ws": "8.23.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2",
+    "vite": "8.4.1"
+  },
+  "overrides": {
+    "tencentcloud-sdk-nodejs-common": {
+      "uuid": "11.1.1"
+    }
+  }
+}

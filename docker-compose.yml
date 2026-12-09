@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ichat
+      POSTGRES_USER: ichat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ichat_dev_password}
+    volumes:
+      - ichat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ichat -d ichat"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${PORT:-18761}:18761"
+    environment:
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:18761}
+      BIND_HOST: 0.0.0.0
+      PORT: 18761
+      DATABASE_URL: postgres://ichat:${POSTGRES_PASSWORD:-ichat_dev_password}@db:5432/ichat
+      MESSAGE_TTL_DAYS: ${MESSAGE_TTL_DAYS:-7}
+
+volumes:
+  ichat_pgdata:
