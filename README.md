@@ -4,7 +4,7 @@
 >
 > Lightweight, local-first, end-to-end encrypted (OpenPGP + AES-GCM) PWA instant messenger.
 
-- **官方主站 / Official Hub**: https://ichat.cool/
+- **官方主站 / Official Hub**: https://ichat.cool
 - **开源仓库 / Repository**: https://github.com/ceofans/ichat
 - **许可协议 / License**: [PolyForm Noncommercial License 1.0.0](./LICENSE)（非商用免费 · 商用需授权）
 
