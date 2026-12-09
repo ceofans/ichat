@@ -10,6 +10,7 @@ try {
     "006-admin.sql",
     "007-uid.sql",
     "008-email-auth.sql",
+    "009-nodes.sql",
   ]) {
     const sql = await readFile(new URL(name, import.meta.url), "utf8");
     await locked((db) => db.query(sql));

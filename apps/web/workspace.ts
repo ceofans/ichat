@@ -623,7 +623,9 @@ export async function workspace(s: any) {
         chevron +
         '</a><a href="/install"><span>桌面快捷方式</span>' +
         chevron +
-        '</a><button data-action="refresh-version"><span>版本刷新</span><span class="setting-meta">' +
+        '</a><button data-action="nodes"><span>网络加速节点</span>' +
+        chevron +
+        '</button><button data-action="refresh-version"><span>版本刷新</span><span class="setting-meta">' +
         esc(
           (
             document
@@ -920,6 +922,49 @@ export async function workspace(s: any) {
           err(e);
         }
       };
+    }
+    if (id === "nodes") {
+      const p = panel(
+        "网络加速节点",
+        `<p class="panel-hint">所有节点全程转发端到端加密密文，无法读取聊天内容。</p>
+         <div id="nodes-list" class="panel-card"><p class="panel-hint">正在测速检测全球可用节点…</p></div>
+         <button type="button" class="soft-btn" id="retest-nodes">重新测速</button>`,
+      );
+      const listEl = p.el("#nodes-list");
+      const probe = async () => {
+        listEl.innerHTML = '<p class="panel-hint">正在测速检测全球可用节点…</p>';
+        try {
+          const data = await api("nodes");
+          const all = [data.hub, ...(data.relays || [])];
+          const results = await Promise.all(
+            all.map(async (n: any) => {
+              const t0 = performance.now();
+              try {
+                const r = await fetch(n.url + "/ping", {
+                  cache: "no-store",
+                  signal: AbortSignal.timeout(5000),
+                });
+                const ms = r.ok ? Math.round(performance.now() - t0) : -1;
+                return { ...n, ms };
+              } catch {
+                return { ...n, ms: -1 };
+              }
+            }),
+          );
+          results.sort((a, b) => (a.ms < 0 ? 99999 : a.ms) - (b.ms < 0 ? 99999 : b.ms));
+          listEl.innerHTML = results
+            .map(
+              (n) =>
+                `<div class="uid-banner"><span><strong>${esc(n.name)}</strong> · ${esc(n.region)}${n.primary ? "（主枢纽）" : ""}</span><span class="setting-meta">${n.ms >= 0 ? n.ms + " ms" : "超时"}</span></div>`,
+            )
+            .join("");
+        } catch (e: any) {
+          listEl.innerHTML = `<p class="panel-hint">${esc(e?.message || "节点列表获取失败")}</p>`;
+        }
+      };
+      p.el<HTMLButtonElement>("#retest-nodes").onclick = () => void probe();
+      void probe();
+      return;
     }
     if (id === "refresh-version") {
       void (async () => {

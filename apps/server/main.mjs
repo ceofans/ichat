@@ -16,6 +16,12 @@ import {
   loginByPassword,
   updateCredentials,
 } from "./auth.mjs";
+import { handleNodePublicApi } from "./nodes.mjs";
+
+if (process.env.NODE_ROLE === "relay") {
+  const { startRelayNode } = await import("./relay.mjs");
+  await startRelayNode();
+} else {
 
 const origin = process.env.APP_ORIGIN || "http://127.0.0.1:18761";
 const cookie = origin.startsWith("https:") ? "__Host-ichat" : "ichat-local";
@@ -170,6 +176,21 @@ async function handle(req, res) {
   if (path === "/healthz") {
     await pool.query("SELECT 1");
     return json({ service: "ichat", database: "ok" });
+  }
+  if (path === "/ping" || path === "/api/nodes" || path.startsWith("/api/nodes/")) {
+    const handled = await handleNodePublicApi(
+      req,
+      res,
+      path,
+      method,
+      readJson,
+      origin,
+      (r, code, data) => {
+        r.writeHead(code, { "Content-Type": "application/json" });
+        r.end(JSON.stringify(data));
+      },
+    );
+    if (handled !== false) return;
   }
   if (!path.startsWith("/api/")) {
     const file = staticFiles.get(
@@ -472,3 +493,4 @@ server.listen(
   Number(process.env.PORT || 18761),
   process.env.BIND_HOST || "127.0.0.1",
 );
+}

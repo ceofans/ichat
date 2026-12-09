@@ -67,12 +67,28 @@ npm start
 
 ---
 
+## 全球社区中继加速节点 / Community Relay Node
+
+任何人都可以一键部署一个 **无数据库、纯密文转发** 的社区中继加速节点，自动注册到官方主枢纽（`https://ichat.cool`）并在管理员审核后加入全球加速节点目录（节点无法解密任何聊天或文件明文）：
+
+```bash
+git clone https://github.com/ceofans/ichat.git
+cd ichat
+HUB_URL=https://ichat.cool \
+NODE_NAME="Tokyo Community Relay" \
+NODE_REGION="JP" \
+NODE_PUBLIC_URL=https://relay-jp.example.com \
+docker compose -f docker-compose.relay.yml up -d --build
+```
+
+---
+
 ## 全球分布与加速路线图 / Roadmap
 
 - [x] 端到端加密单聊、群聊、语音、图片与混合文件传输
 - [x] 应用内本地解密文档预览（TXT / PDF / Word / Excel / 音视频）
 - [x] 账号数字 ID、邮箱注册、ID/邮箱+密码登录与独立管理后台
-- [ ] **主枢纽节点目录 + 社区中继加速节点（Relay Mode）**：支持全球志愿者一键部署中继节点，客户端自动按延迟就近接入加速（全程密文转发，零明文泄露）
+- [x] **主枢纽节点目录 + 社区中继加速节点（Relay Mode）**：支持全球一键部署无状态中继节点、心跳注册、后台审核与客户端实时测速
 - [ ] **跨服联邦互通（Federation）**：支持不同自建域名服务器之间安全互加好友与加密通信
 
 ---

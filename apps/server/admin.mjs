@@ -216,6 +216,7 @@ export function createAdminHandler({
         { rows: [relayStats] },
         { rows: [blobStats] },
         { rows: users },
+        { rows: relayNodes },
       ] = await Promise.all([
         pool.query(`
           SELECT
@@ -292,6 +293,12 @@ export function createAdminHandler({
           ORDER BY a.created DESC
           LIMIT 500
         `),
+        pool.query(`
+          SELECT id, name, region, url, status, version, last_seen, created
+          FROM relay_nodes
+          ORDER BY CASE status WHEN 'approved' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created DESC
+          LIMIT 100
+        `),
       ]);
 
       const userList = users.map((u) => ({
@@ -337,7 +344,39 @@ export function createAdminHandler({
           blobBytes: Number(blobStats.blob_bytes || 0),
         },
         users: userList,
+        nodes: relayNodes.map((n) => ({
+          id: n.id,
+          name: n.name,
+          region: n.region,
+          url: n.url,
+          status: n.status,
+          version: n.version,
+          lastSeen: n.last_seen,
+          created: n.created,
+          alive:
+            Boolean(n.last_seen) &&
+            Date.now() - new Date(n.last_seen).getTime() < 3 * 60 * 1000,
+        })),
       });
+    }
+
+    if (path === "/api/admin/nodes/status" && method === "POST") {
+      const body = await readJson(req, 1024);
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      const action = typeof body.status === "string" ? body.status.trim() : "";
+      if (!/^[0-9a-f-]{36}$/i.test(id)) throw fail(400, "节点编号无效");
+      if (action === "delete") {
+        await pool.query("DELETE FROM relay_nodes WHERE id=$1", [id]);
+        return sendJson(res, 200, { ok: true });
+      }
+      if (!["approved", "disabled", "pending"].includes(action)) {
+        throw fail(400, "无效的节点状态");
+      }
+      await pool.query("UPDATE relay_nodes SET status=$2 WHERE id=$1", [
+        id,
+        action,
+      ]);
+      return sendJson(res, 200, { ok: true });
     }
 
     if (path === "/api/admin/users/kick" && method === "POST") {

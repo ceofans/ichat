@@ -19,6 +19,18 @@ interface AdminUser {
   groupCount: number;
 }
 
+interface RelayNode {
+  id: string;
+  name: string;
+  region: string;
+  url: string;
+  status: "pending" | "approved" | "disabled";
+  version: string;
+  lastSeen: string | null;
+  created: string;
+  alive: boolean;
+}
+
 interface OverviewData {
   generatedAt: string;
   stats: {
@@ -39,6 +51,7 @@ interface OverviewData {
     blobBytes: number;
   };
   users: AdminUser[];
+  nodes: RelayNode[];
 }
 
 const root = document.getElementById("admin-root")!;
@@ -518,6 +531,61 @@ function renderDashboard(data: OverviewData) {
       </div>
     </section>
 
+    <section class="panel nodes-panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>全球加速节点（Relay）</h2>
+          <small class="num">共 ${data.nodes.length} 个社区节点 · 在线 ${data.nodes.filter((n) => n.status === "approved" && n.alive).length}</small>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="btn-ghost" id="btn-copy-relay">复制社区节点部署命令</button>
+        </div>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="全球加速节点列表">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">节点名称</th>
+              <th scope="col">区域</th>
+              <th scope="col">节点地址</th>
+              <th scope="col">状态</th>
+              <th scope="col">最近心跳</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody id="nodes-tbody">${
+            data.nodes.length
+              ? data.nodes
+                  .map((n) => {
+                    const stBadge =
+                      n.status === "approved"
+                        ? n.alive
+                          ? '<span class="badge badge-green"><i class="live-dot"></i>已上线</span>'
+                          : '<span class="badge badge-gray">已批准 · 离线</span>'
+                        : n.status === "pending"
+                          ? '<span class="badge badge-blue">待审核</span>'
+                          : '<span class="badge badge-gray">已停用</span>';
+                    return `<tr>
+                      <td><strong>${esc(n.name)}</strong><div class="u-id">${esc(n.version || "relay")}</div></td>
+                      <td>${esc(n.region)}</td>
+                      <td><code class="u-id">${esc(n.url)}</code></td>
+                      <td>${stBadge}</td>
+                      <td class="num">${esc(fmtDate(n.lastSeen))}</td>
+                      <td>
+                        <div class="row-actions">
+                          ${n.status !== "approved" ? `<button type="button" class="btn-ghost btn-sm" data-node-op="approved" data-node-id="${esc(n.id)}">批准上线</button>` : `<button type="button" class="btn-ghost btn-sm" data-node-op="disabled" data-node-id="${esc(n.id)}">停用</button>`}
+                          <button type="button" class="btn-danger-soft" data-node-op="delete" data-node-id="${esc(n.id)}">删除</button>
+                        </div>
+                      </td>
+                    </tr>`;
+                  })
+                  .join("")
+              : '<tr><td colspan="6" class="empty-row">暂无社区中继节点接入（点击右上角可复制一键部署命令）</td></tr>'
+          }</tbody>
+        </table>
+      </div>
+    </section>
+
     <p class="e2e-note">端到端加密架构：聊天内容与文件仅存于用户本机，管理后台仅展示注册账号、在线状态与系统运行统计。</p>
   </div>`;
 
@@ -555,6 +623,30 @@ function renderDashboard(data: OverviewData) {
   (document.getElementById("user-search") as HTMLInputElement).oninput = (e) => {
     searchQuery = (e.target as HTMLInputElement).value;
     renderUsersTable();
+  };
+  document.getElementById("btn-copy-relay")!.onclick = async () => {
+    const snippet =
+      'HUB_URL=https://ichat.cool NODE_NAME="My Relay" NODE_REGION="SG" NODE_PUBLIC_URL=https://relay.example.com docker compose -f docker-compose.relay.yml up -d --build';
+    try {
+      await navigator.clipboard.writeText(snippet);
+      toast("已复制社区中继节点一键部署命令");
+    } catch {
+      toast(snippet);
+    }
+  };
+  document.getElementById("nodes-tbody")!.onclick = async (e) => {
+    const btn = (e.target as Element).closest<HTMLButtonElement>("button[data-node-op]");
+    if (!btn) return;
+    const id = btn.dataset.nodeId!;
+    const status = btn.dataset.nodeOp!;
+    if (status === "delete" && !confirm("确定删除该社区中继节点吗？")) return;
+    try {
+      await adminApi("nodes/status", { id, status });
+      toast(status === "approved" ? "节点已批准上线" : status === "disabled" ? "节点已停用" : "节点已删除");
+      await loadDashboard();
+    } catch (err: any) {
+      toast(err?.message || "操作失败");
+    }
   };
   document.getElementById("users-tbody")!.onclick = async (e) => {
     const detailBtn = (e.target as Element).closest<HTMLButtonElement>("button[data-detail]");

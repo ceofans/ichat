@@ -376,6 +376,9 @@ button {
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.03);
   overflow: hidden;
 }
+.nodes-panel {
+  margin-top: 18px;
+}
 .panel-head {
   padding: 16px 20px;
   border-bottom: 1px solid var(--line);
