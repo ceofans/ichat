@@ -10,7 +10,7 @@
     "build": "node scripts/build.mjs",
     "start": "node apps/server/main.mjs",
     "migrate": "node apps/server/migrate.mjs",
-    "test": "node --test tests/protocol.test.mjs"
+    "test": "node --test tests/protocol.test.mjs tests/security.test.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.0.1",
