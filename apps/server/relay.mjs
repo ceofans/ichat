@@ -11,7 +11,7 @@ export async function startRelayNode() {
   const tokenFile = process.env.NODE_TOKEN_FILE || "/tmp/ichat-relay-token";
   const port = Number(process.env.PORT || 18761);
   const host = process.env.BIND_HOST || "0.0.0.0";
-  const version = "relay-1.0";
+  const version = "relay-2";
 
   let nodeToken = process.env.NODE_TOKEN || "";
   if (!nodeToken) {
@@ -99,79 +99,40 @@ export async function startRelayNode() {
       );
     }
 
-    // Transparent encrypted reverse proxy to Hub
-    try {
-      const target = hubUrl + url.pathname + url.search;
-      const chunks = [];
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        let size = 0;
-        for await (const c of req) {
-          size += c.length;
-          if (size > 11 * 1024 * 1024) {
-            res.writeHead(413, { "Content-Type": "application/json" });
-            return res.end(JSON.stringify({ error: "Payload too large" }));
-          }
-          chunks.push(c);
-        }
-      }
-      const headers = new Headers();
-      for (const h of ["content-type", "cookie", "x-ichat-display-mode"]) {
-        if (req.headers[h]) headers.set(h, String(req.headers[h]));
-      }
-      headers.set("origin", hubUrl);
-      const upstream = await fetch(target, {
-        method: req.method,
-        headers,
-        body: chunks.length ? Buffer.concat(chunks) : undefined,
-        redirect: "manual",
-        signal: AbortSignal.timeout(60000),
-      });
-      const outHeaders = {};
-      for (const [k, v] of upstream.headers.entries()) {
-        if (!["transfer-encoding", "connection", "content-encoding"].includes(k)) {
-          outHeaders[k] = v;
-        }
-      }
-      res.writeHead(upstream.status, outHeaders);
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.end(buf);
-    } catch {
-      res.writeHead(502, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "中继节点连接主枢纽失败" }));
-    }
+    res.writeHead(404);
+    res.end();
   });
 
-  // Transparent encrypted WebSocket relay (/live)
   server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/live" && req.url !== "/ws") {
-      return socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+    socket.on("error", () => {});
+    const channel = req.url;
+    const ticket = /^ichat-ticket-([0-9a-f]{64})$/.exec(req.headers["sec-websocket-protocol"] || "")?.[1];
+    if (!["/ws","/live"].includes(channel) || req.headers.origin !== hubUrl || !nodeToken || !ticket) {
+      return socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     }
-    const wsHub = hubUrl.replace(/^http/, "ws") + req.url;
-    wss.handleUpgrade(req, socket, head, (client) => {
-      const upstream = new WebSocket(wsHub, {
-        headers: {
-          origin: hubUrl,
-          ...(req.headers.cookie ? { cookie: req.headers.cookie } : {}),
-        },
+    const upstream = new WebSocket(hubUrl.replace(/^http/, "ws") + channel, {
+      headers: { origin:hubUrl, "x-ichat-relay-ticket":ticket, "x-ichat-node-token":nodeToken },
+      maxPayload:65536, handshakeTimeout:8000
+    });
+    socket.once("close", () => upstream.terminate());
+    upstream.once("error", () => socket.destroy());
+    upstream.once("open", () => {
+      if (socket.destroyed) return upstream.terminate();
+      wss.handleUpgrade(req, socket, head, (client) => {
+        const bridge = (source, target) => {
+          source.on("message", (data,binary) => {
+            if (target.readyState === WebSocket.OPEN && target.bufferedAmount < 262144)
+              target.send(data, {binary});
+            else source.terminate();
+          });
+          source.on("error", () => target.terminate());
+          source.on("close", (code) => {
+            if (target.readyState === WebSocket.OPEN) target.close(code === 4001 ? 4001 : 1001);
+          });
+        };
+        bridge(client,upstream);
+        bridge(upstream,client);
       });
-      const closeBoth = () => {
-        if (client.readyState === WebSocket.OPEN) client.close();
-        if (upstream.readyState === WebSocket.OPEN) upstream.close();
-      };
-      client.on("message", (data, isBinary) => {
-        if (upstream.readyState === WebSocket.OPEN) {
-          upstream.send(data, { binary: isBinary });
-        }
-      });
-      upstream.on("message", (data, isBinary) => {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(data, { binary: isBinary });
-        }
-      });
-      client.on("close", closeBoth);
-      upstream.on("close", closeBoth);
-      client.on("error", closeBoth);
-      upstream.on("error", closeBoth);
     });
   });
 

@@ -741,6 +741,7 @@ export async function workspace(s: any) {
     await box.pump();
     openRoom(id);
   }
+  let relayId = sessionStorage.getItem("ichat-relay") || "", connecting = false;
   let socket: WebSocket | undefined,
     retry = 0,
     backoff = 1000;
@@ -927,7 +928,7 @@ export async function workspace(s: any) {
     if (id === "nodes") {
       const p = panel(
         "网络加速节点",
-        `<p class="panel-hint">所有节点全程转发端到端加密密文，无法读取聊天内容。</p>
+        `<p class="panel-hint">仅选择你信任的节点。节点可见连接地址和通话信令。</p>
          <div id="nodes-list" class="panel-card"><p class="panel-hint">正在测速检测全球可用节点…</p></div>
          <button type="button" class="soft-btn" id="retest-nodes">重新测速</button>`,
       );
@@ -942,6 +943,7 @@ export async function workspace(s: any) {
               const t0 = performance.now();
               try {
                 const r = await fetch(n.url + "/ping", {
+                  credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
                   cache: "no-store",
                   signal: AbortSignal.timeout(5000),
                 });
@@ -956,13 +958,22 @@ export async function workspace(s: any) {
           listEl.innerHTML = results
             .map(
               (n) =>
-                `<div class="uid-banner"><span><strong>${esc(n.name)}</strong> · ${esc(n.region)}${n.primary ? "（主枢纽）" : ""}</span><span class="setting-meta">${n.ms >= 0 ? n.ms + " ms" : "超时"}</span></div>`,
+                `<div class="uid-banner"><span><strong>${esc(n.name)}</strong> · ${esc(n.region)}${n.primary ? "（主枢纽）" : ""}</span><span class="setting-meta">${n.ms >= 0 ? n.ms + " ms" : "超时"}</span><button type="button" class="soft-btn" data-node="${esc(n.id)}">${(n.primary ? !relayId : relayId===n.id) ? "使用中" : "使用"}</button></div>`,
             )
             .join("");
         } catch (e: any) {
           listEl.innerHTML = `<p class="panel-hint">${esc(e?.message || "节点列表获取失败")}</p>`;
         }
       };
+      listEl.addEventListener("click", (e) => {
+        const button = (e.target as Element).closest<HTMLButtonElement>("[data-node]");
+        if (!button) return;
+        relayId = button.dataset.node === "hub" ? "" : button.dataset.node!;
+        sessionStorage.setItem("ichat-relay", relayId);
+        const previous = socket; socket = undefined; previous?.close();
+        void connect();
+        p.close();
+      });
       p.el<HTMLButtonElement>("#retest-nodes").onclick = () => void probe();
       void probe();
       return;
@@ -1012,12 +1023,29 @@ export async function workspace(s: any) {
     q("menu").hidden = true;
     q("more").setAttribute("aria-expanded", "false");
   }
-  function connect() {
-    if (retired || !navigator.onLine || (socket && socket.readyState < 2))
-      return;
-    const ws = new WebSocket(location.origin.replace(/^http/, "ws") + "/live");
+  async function connect() {
+    if (retired || connecting || !navigator.onLine || (socket && socket.readyState < 2)) return;
+    const selected = relayId;
+    const directUrl = location.origin.replace(/^http/, "ws") + "/live";
+    let ws: WebSocket;
+    connecting = true;
+    try {
+      if (!selected) ws = new WebSocket(directUrl);
+      else {
+        const grant = await api("relay-ticket", {node:selected, channel:"/live"});
+        if (retired) return;
+        if (relayId !== selected) { queueMicrotask(connect); return; }
+        ws = new WebSocket(grant.url.replace(/^https:/, "wss:") + "/live", "ichat-ticket-" + grant.ticket);
+      }
+    } catch {
+      if (retired) return;
+      relayId = ""; sessionStorage.removeItem("ichat-relay");
+      ws = new WebSocket(directUrl);
+    } finally { connecting = false; }
+    let opened = false;
     socket = ws;
     ws.onopen = () => {
+      opened = true;
       backoff = 1000;
     };
     let chain = Promise.resolve();
@@ -1035,6 +1063,10 @@ export async function workspace(s: any) {
     ws.onclose = (e) => {
       if (retired || socket !== ws) return;
       socket = undefined;
+      if (selected && !opened && relayId === selected) {
+        relayId = ""; sessionStorage.removeItem("ichat-relay");
+        note("中继暂不可用，已切回主站");
+      }
       if (e.code === 4001) {
         location.replace("/");
         return;

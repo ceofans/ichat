@@ -18,7 +18,7 @@ import {
   loginByPassword,
   updateCredentials,
 } from "./auth.mjs";
-import { handleNodePublicApi } from "./nodes.mjs";
+import { handleNodePublicApi, issueRelayTicket, redeemRelayTicket } from "./nodes.mjs";
 
 if (process.env.NODE_ROLE === "relay") {
   const { startRelayNode } = await import("./relay.mjs");
@@ -318,6 +318,7 @@ async function handle(req, res) {
   }
   const s = await lookup(token);
   if (!s) throw fail(401, "请重新登录");
+  if (path === "/api/relay-ticket" && method === "POST") return json(await issueRelayTicket(token, body));
   if (path === "/api/session" && method === "GET") return json(s);
   if (path === "/api/auth/credentials" && method === "POST") {
     return json(await updateCredentials(s.account, body));
@@ -356,12 +357,16 @@ server.on("upgrade", async (req, socket, head) => {
     }
     if (req.headers.origin !== origin) return deny("403 Forbidden");
     if (req.url !== "/ws" && req.url !== "/live") return deny("404 Not Found");
-    const token = sessionHash(req),
-      session = await lookup(token);
+    const isRelay = req.headers["x-ichat-relay-ticket"] !== undefined || req.headers["x-ichat-node-token"] !== undefined;
+    const relay = isRelay ? await redeemRelayTicket(req.headers, req.url) : undefined;
+    if (isRelay && !relay) return deny("401 Unauthorized");
+    const token = isRelay ? relay.session_hash : sessionHash(req);
+    const session = await lookup(token);
     if (!session) return deny("401 Unauthorized");
     const signaling = req.url === "/live";
     if (!signaling && !Object.hasOwn(people, session.account)) return deny("403 Forbidden");
     (signaling ? signals : sockets).handleUpgrade(req, socket, head, (ws) => {
+      ws.relayId = relay?.id;
       ws.session = session;
       ws.token = token;
       ws.alive = true;
@@ -470,6 +475,7 @@ async function cleanup() {
   await pool.query("DELETE FROM sms_challenges WHERE created<=now()-interval '24 hours'");
   await pool.query("UPDATE sms_challenges SET code_tag=NULL WHERE code_tag IS NOT NULL AND created<=now()-interval '5 minutes'");
   await pool.query("DELETE FROM demo_sessions WHERE expires<=now()");
+  await pool.query("DELETE FROM relay_tickets WHERE expires<=now()");
   await pool.query("DELETE FROM admin_sessions WHERE expires<=now()");
   await pool.query("DELETE FROM demo_messages WHERE expires<=now()");
   await pool.query("DELETE FROM chat_packets WHERE expires<=now()");
@@ -487,6 +493,7 @@ setInterval(async () => {
   for (const ws of [...sockets.clients,...signals.clients]) {
     try {
       if (!ws.alive) ws.terminate();
+      else if (ws.relayId && !(await pool.query("SELECT 1 FROM relay_nodes WHERE id=$1 AND status='approved'", [ws.relayId])).rowCount) ws.close(1008);
       else if (!(await lookup(ws.token))) ws.close(4001);
       else {
         ws.alive = false;

@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { uuid } from "../../packages/shared/demo.js";
 import { pool } from "./db.mjs";
 import { fail } from "./push.mjs";
 
@@ -12,7 +13,7 @@ function normalizeNodeUrl(raw) {
   } catch {
     throw fail(400, "节点地址格式错误");
   }
-  if (u.protocol !== "https:" && u.protocol !== "http:") {
+  if (u.protocol !== "https:") {
     throw fail(400, "节点地址必须以 https:// 开头");
   }
   if (u.username || u.password) throw fail(400, "节点地址不能包含凭据");
@@ -49,7 +50,7 @@ export async function handleNodePublicApi(req, res, path, method, readJson, orig
     const { rows } = await pool.query(
       `SELECT id, name, region, url, version, last_seen
        FROM relay_nodes
-       WHERE status = 'approved' AND last_seen > now() - interval '3 minutes'
+       WHERE status = 'approved' AND version='relay-2' AND url LIKE 'https://%' AND last_seen > now() - interval '3 minutes'
        ORDER BY region ASC, name ASC`,
     );
     return sendJson(res, 200, {
@@ -138,4 +139,27 @@ export async function handleNodePublicApi(req, res, path, method, readJson, orig
   }
 
   return false;
+}
+
+export async function issueRelayTicket(sessionHash, body) {
+  if (!uuid.test(body.node) || !["/live","/ws"].includes(body.channel)) throw fail(400,"连接参数无效");
+  const ticket = randomBytes(32).toString("hex");
+  const {rows} = await pool.query(`INSERT INTO relay_tickets(digest,session_hash,node,channel,expires)
+    SELECT $1,$2,id,$4,now()+interval '30 seconds' FROM relay_nodes
+    WHERE id=$3 AND status='approved' AND version='relay-2' AND url LIKE 'https://%' AND last_seen>now()-interval '3 minutes'
+    ON CONFLICT(session_hash,channel) DO UPDATE SET digest=excluded.digest,node=excluded.node,expires=excluded.expires
+    RETURNING (SELECT url FROM relay_nodes WHERE id=$3) AS url`,[hash(ticket),sessionHash,body.node,body.channel]);
+  if (!rows.length) throw fail(409,"该中继暂不可用");
+  return {ticket,url:rows[0].url};
+}
+
+export async function redeemRelayTicket(headers, channel) {
+  const ticket = headers["x-ichat-relay-ticket"];
+  const credential = headers["x-ichat-node-token"];
+  if (!/^[0-9a-f]{64}$/.test(ticket) || !/^[0-9a-f]{48}$/.test(credential)) return;
+  const {rows} = await pool.query(`DELETE FROM relay_tickets t USING relay_nodes n
+    WHERE t.digest=$1 AND t.channel=$2 AND t.expires>now() AND t.node=n.id
+    AND n.token_hash=$3 AND n.status='approved' AND n.version='relay-2'
+    RETURNING t.session_hash,n.id`,[hash(ticket),channel,hash(credential)]);
+  return rows[0];
 }
