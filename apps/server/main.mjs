@@ -465,6 +465,7 @@ async function cleanup() {
   await pool.query("DELETE FROM demo_messages WHERE expires<=now()");
   await pool.query("DELETE FROM chat_packets WHERE expires<=now()");
   await pool.query("DELETE FROM chat_blobs WHERE expires<=now()");
+  await pool.query("DELETE FROM friend_attempts WHERE created<=now()-interval '1 hour'");
   await pool.query("DELETE FROM chat_invites WHERE expires<=now()");
   await pool.query(
     "DELETE FROM push_trials WHERE created<now()-interval '7 days'",

@@ -24,6 +24,22 @@ export async function roster(db, room, account) {
   checked(rows.length, 403, "无法访问会话");
   return rows;
 }
+async function connectFriends(db, owner, account) {
+  const pair = [account, owner].sort().join("/");
+  const { rows } = await db.query(
+    `INSERT INTO chat_rooms VALUES($1,$2,'单聊',true,$3) ON CONFLICT(pair) DO UPDATE SET pair=excluded.pair RETURNING id`,
+    [randomUUID(), owner, pair],
+  );
+  const id = rows[0].id;
+  await db.query(
+    "INSERT INTO chat_members VALUES($1,$2),($1,$3) ON CONFLICT DO NOTHING",
+    [id, account, owner],
+  );
+  await db.query(`UPDATE friend_requests SET status='accepted',responded=now()
+    WHERE status='pending' AND ((sender=$1 AND target=$2) OR (sender=$2 AND target=$1))`,[owner,account]);
+  return id;
+}
+
 export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
   const account = s.account;
   if (action === "list" && method === "GET") {
@@ -36,6 +52,12 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
       [account],
     );
     return { rooms: rows };
+  }
+  if (action === "requests" && method === "GET") {
+    const {rows} = await pool.query(`SELECT f.id,a.uid,p.alias AS name FROM friend_requests f
+      JOIN auth_accounts a ON a.account=f.sender LEFT JOIN chat_profiles p ON p.account=f.sender
+      WHERE f.target=$1 AND f.status='pending' ORDER BY f.created DESC`,[account]);
+    return {requests: rows};
   }
   checked(method === "POST", 405, "请求方式不符");
   if (action === "profile") {
@@ -122,16 +144,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
       );
       const owner = r.rows[0]?.owner;
       checked(owner && owner !== account, 400, "邀请码无效或已过期");
-      const pair = [account, owner].sort().join("/");
-      const { rows } = await db.query(
-        `INSERT INTO chat_rooms VALUES($1,$2,'单聊',true,$3) ON CONFLICT(pair) DO UPDATE SET pair=excluded.pair RETURNING id`,
-        [randomUUID(), owner, pair],
-      );
-      const id = rows[0].id;
-      await db.query(
-        "INSERT INTO chat_members VALUES($1,$2),($1,$3) ON CONFLICT DO NOTHING",
-        [id, account, owner],
-      );
+      const id = await connectFriends(db, owner, account);
       return { id, owner };
     }, "invites");
     notify([account, out.owner]);
@@ -146,44 +159,60 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
     const isPhone = /^(?:\+?86|0086)?1[3-9]\d{9}$/.test(raw);
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawTrim.toLowerCase());
     checked(isUid || isPhone || isEmail, 400, "请输入正确的账号 ID（如 10001）、邮箱或 11 位手机号");
-    let target;
-    if (isUid) {
-      const r = await pool.query(
-        "SELECT account FROM auth_accounts WHERE uid=$1",
-        [Number(raw)],
-      );
-      target = r.rows[0]?.account;
-    } else if (isEmail) {
-      const r = await pool.query(
-        "SELECT account FROM auth_accounts WHERE lower(email)=$1",
-        [rawTrim.toLowerCase()],
-      );
-      target = r.rows[0]?.account;
-    } else {
-      checked(typeof phoneTag === "function", 503, "当前环境暂不支持手机号查找");
-      const r = await pool.query(
-        "SELECT account FROM auth_accounts WHERE phone_tag=$1",
-        [phoneTag(raw)],
-      );
-      target = r.rows[0]?.account;
-    }
-    checked(target, 404, "未找到该用户，请核对账号 ID、邮箱或手机号");
-    checked(target !== account, 400, "不能添加自己为好友");
-    const out = await locked(async (db) => {
-      const pair = [account, target].sort().join("/");
-      const { rows } = await db.query(
-        `INSERT INTO chat_rooms VALUES($1,$2,'单聊',true,$3) ON CONFLICT(pair) DO UPDATE SET pair=excluded.pair RETURNING id`,
-        [randomUUID(), account, pair],
-      );
-      const id = rows[0].id;
-      await db.query(
-        "INSERT INTO chat_members VALUES($1,$2),($1,$3) ON CONFLICT DO NOTHING",
-        [id, account, target],
-      );
-      return { id, target };
+    const target = await locked(async (db) => {
+      const usage = await db.query("SELECT count(*)::int AS n FROM friend_attempts WHERE sender=$1 AND created>now()-interval '1 hour'", [account]);
+      checked(usage.rows[0].n < 20, 429, "好友申请过于频繁，请稍后再试");
+      await db.query("INSERT INTO friend_attempts(sender) VALUES($1)", [account]);
+      let target;
+      if (isUid) {
+        const r = await db.query(
+          "SELECT account FROM auth_accounts WHERE uid=$1",
+          [Number(raw)],
+        );
+        target = r.rows[0]?.account;
+      } else if (isEmail) {
+        const r = await db.query(
+          "SELECT account FROM auth_accounts WHERE lower(email)=$1",
+          [rawTrim.toLowerCase()],
+        );
+        target = r.rows[0]?.account;
+      } else {
+        checked(typeof phoneTag === "function", 503, "当前环境暂不支持手机号查找");
+        const r = await db.query(
+          "SELECT account FROM auth_accounts WHERE phone_tag=$1",
+          [phoneTag(raw)],
+        );
+        target = r.rows[0]?.account;
+      }
+      if (!target || target === account || isDemo(target)) return;
+      const pair = [account,target].sort().join("/");
+      const r = await db.query(`INSERT INTO friend_requests(id,sender,target,status)
+        SELECT $1,$2,$3,'pending' WHERE NOT EXISTS(SELECT 1 FROM chat_rooms WHERE pair=$4)
+        ON CONFLICT(sender,target) DO UPDATE SET status='pending',created=now(),responded=NULL
+        WHERE friend_requests.status='declined' AND friend_requests.responded<=now()-interval '24 hours'
+        RETURNING target`, [randomUUID(),account,target,pair]);
+      return r.rows[0]?.target;
     }, "invites");
-    notify([account, out.target]);
-    return { id: out.id };
+    if (target) notify([target]);
+    return {sent: true};
+  }
+  if (action === "accept" || action === "decline") {
+    checked(uuid.test(b.id), 400, "申请编号无效");
+    const result = await locked(async (db) => {
+      const {rows} = await db.query("SELECT sender,status FROM friend_requests WHERE id=$1 AND target=$2 FOR UPDATE",[b.id,account]);
+      const request = rows[0];
+      checked(request, 404, "找不到好友申请");
+      if (action === "decline") {
+        checked(request.status !== "accepted", 409, "申请已接受");
+        if (request.status === "pending") await db.query("UPDATE friend_requests SET status='declined',responded=now() WHERE id=$1", [b.id]);
+        return {};
+      }
+      checked(request.status !== "declined", 409, "申请已拒绝");
+      const id = await connectFriends(db, request.sender, account);
+      return {id, sender:request.sender};
+    }, "invites");
+    if (result.id) notify([account,result.sender]);
+    return result.id ? {id:result.id} : {};
   }
   if (action === "group") {
     checked(

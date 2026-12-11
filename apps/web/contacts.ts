@@ -239,12 +239,11 @@ export async function invitePanel(joined: (id: string) => void, myUid?: number) 
     e.preventDefault();
     const q = queryInput.value.trim();
     if (!q) return;
-    status.textContent = "正在查找并添加…";
+    status.textContent = "正在发送申请…";
     try {
-      const r = await api("rooms/add", { query: q });
+      await api("rooms/add", { query: q });
       close();
-      joined(r.id);
-      note("已添加好友");
+      note("已发送好友申请");
     } catch (err: any) {
       status.textContent = err?.message || "添加失败";
     }
@@ -308,6 +307,39 @@ export async function invitePanel(joined: (id: string) => void, myUid?: number) 
     }
   };
 }
+export async function friendRequests(joined: (id: string) => void) {
+  const p = panel("新的朋友", '<div class="panel-card" id="requests"></div><p role="status"></p>');
+  const list = p.el<HTMLElement>("#requests");
+  async function refresh() {
+    const { requests } = await api("rooms/requests");
+    list.replaceChildren();
+    if (!requests.length) list.textContent = "暂无好友申请";
+    for (const item of requests) {
+      const row = document.createElement("div");
+      row.className = "uid-banner";
+      const name = document.createElement("span");
+      name.textContent = item.name ? item.name + " · " + item.uid : "账号 " + item.uid;
+      row.append(name);
+      for (const [action,label] of [["accept","接受"],["decline","拒绝"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "soft-btn";
+        button.textContent = label;
+        button.onclick = async () => {
+          try {
+            const result = await api("rooms/" + action, { id: item.id });
+            if (result.id) { p.close(); joined(result.id); }
+            else await refresh();
+          } catch (error) { p.el('[role="status"]').textContent = error.message; }
+        };
+        row.append(button);
+      }
+      list.append(row);
+    }
+  }
+  await refresh().catch((e) => { p.el('[role="status"]').textContent = e.message; });
+}
+
 export function groupPanel(
   box: Mailbox,
   account: string,

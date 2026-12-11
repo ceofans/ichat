@@ -10,7 +10,7 @@ import {
   type Room,
   type Body,
 } from "./mailbox";
-import { groupPanel, invitePanel, scanPanel } from "./contacts";
+import { friendRequests, groupPanel, invitePanel, scanPanel } from "./contacts";
 import { bindHoldVoice, warmMicPermission } from "./voice";
 import { prepareSendTone, playSendTone } from "./send-tone";
 import { people, phrases } from "../../packages/shared/demo.js";
@@ -641,9 +641,9 @@ export async function workspace(s: any) {
     } else {
       if (tab === "contacts")
         html =
-          '<div class="contact-tools"><button data-action="friend">' +
+          '<div class="contact-tools"><button data-action="requests">新的朋友</button><button data-action="friend">' +
           icon("me") +
-          '新的朋友 / 我的二维码</button><button data-action="group">' +
+          '添加好友 / 我的二维码</button><button data-action="group">' +
           icon("users") +
           "发起群聊</button></div>";
       const sorted = [...box.rooms].sort((a, b) =>
@@ -798,6 +798,7 @@ export async function workspace(s: any) {
     f.click();
   }
   function action(id: string) {
+    if (id === "requests") { void friendRequests(joined).catch(err); return; }
     closeMenu();
     if (id === "scan") {
       if (demo)
