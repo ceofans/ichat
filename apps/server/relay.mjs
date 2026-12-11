@@ -1,3 +1,5 @@
+import { clientAddress } from "./request-security.mjs";
+import { relayHeaders } from "./relay-proof.mjs";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -111,7 +113,7 @@ export async function startRelayNode() {
       return socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
     }
     const upstream = new WebSocket(hubUrl.replace(/^http/, "ws") + channel, {
-      headers: { origin:hubUrl, "x-ichat-relay-ticket":ticket, "x-ichat-node-token":nodeToken },
+      headers: { origin:hubUrl, ...relayHeaders(nodeToken,channel,ticket,clientAddress(req)) },
       maxPayload:65536, handshakeTimeout:8000
     });
     socket.once("close", () => upstream.terminate());

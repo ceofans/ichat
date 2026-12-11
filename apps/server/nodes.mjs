@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { verifiedRelayAddress } from "./relay-proof.mjs";
+import { attemptMap } from "./request-security.mjs";
 import { uuid } from "../../packages/shared/demo.js";
 import { pool } from "./db.mjs";
 import { fail } from "./push.mjs";
@@ -153,13 +155,26 @@ export async function issueRelayTicket(sessionHash, body) {
   return {ticket,url:rows[0].url};
 }
 
+const relayConnections = attemptMap();
+
 export async function redeemRelayTicket(headers, channel) {
   const ticket = headers["x-ichat-relay-ticket"];
-  const credential = headers["x-ichat-node-token"];
-  if (!/^[0-9a-f]{64}$/.test(ticket) || !/^[0-9a-f]{48}$/.test(credential)) return;
+  if (!/^[0-9a-f]{64}$/.test(ticket)) return;
+  const digest = hash(ticket);
+  const active = await pool.query(`SELECT n.token_hash,n.id FROM relay_tickets t JOIN relay_nodes n ON t.node=n.id
+    WHERE t.digest=$1 AND t.channel=$2 AND t.expires>now() AND n.status='approved' AND n.version='relay-2'`,[digest,channel]);
+  const node = active.rows[0];
+  if (!node) return;
+  const ip = verifiedRelayAddress(node.token_hash,channel,headers);
+  if (!ip) return;
+  const addressKey = node.id + "/" + ip;
+  const previous = relayConnections.get(addressKey);
+  const budget = previous?.resetAt > Date.now() ? previous : {count:0,resetAt:Date.now()+60000};
+  if (budget.count >= 120) return;
+  budget.count++;
+  relayConnections.set(addressKey,budget);
   const {rows} = await pool.query(`DELETE FROM relay_tickets t USING relay_nodes n
-    WHERE t.digest=$1 AND t.channel=$2 AND t.expires>now() AND t.node=n.id
-    AND n.token_hash=$3 AND n.status='approved' AND n.version='relay-2'
-    RETURNING t.session_hash,n.id`,[hash(ticket),channel,hash(credential)]);
+    WHERE t.digest=$1 AND t.channel=$2 AND t.expires>now() AND n.id=t.node AND n.id=$3
+    AND n.status='approved' AND n.token_hash=$4 RETURNING t.session_hash,n.id`,[digest,channel,node.id,node.token_hash]);
   return rows[0];
 }

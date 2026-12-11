@@ -364,7 +364,7 @@ server.on("upgrade", async (req, socket, head) => {
     }
     if (req.headers.origin !== origin) return deny("403 Forbidden");
     if (req.url !== "/ws" && req.url !== "/live") return deny("404 Not Found");
-    const isRelay = req.headers["x-ichat-relay-ticket"] !== undefined || req.headers["x-ichat-node-token"] !== undefined;
+    const isRelay = req.headers["x-ichat-relay-ticket"] !== undefined || req.headers["x-ichat-relay-proof"] !== undefined;
     const relay = isRelay ? await redeemRelayTicket(req.headers, req.url) : undefined;
     if (isRelay && !relay) return deny("401 Unauthorized");
     const token = isRelay ? relay.session_hash : sessionHash(req);
