@@ -24,6 +24,7 @@ services:
       - "127.0.0.1:${PORT:-18761}:18761"
     environment:
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:18761}
+      VAPID_FILE: /var/lib/ichat/vapid.json
       TRUST_PROXY: ${TRUST_PROXY:-0}
       TRUST_PROXY_PEERS: ${TRUST_PROXY_PEERS:-127.0.0.1,::1}
       BIND_HOST: 0.0.0.0
@@ -34,5 +35,10 @@ services:
       BLOB_TOTAL_BYTES: ${BLOB_TOTAL_BYTES:-524288000}
       MESSAGE_TTL_DAYS: ${MESSAGE_TTL_DAYS:-7}
 
+    command: ["sh", "-c", "node apps/server/compose-start.mjs && node apps/server/migrate.mjs && exec node apps/server/main.mjs"]
+    volumes:
+      - ichat_appdata:/var/lib/ichat
+
 volumes:
+  ichat_appdata:
   ichat_pgdata:

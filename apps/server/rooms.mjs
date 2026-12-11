@@ -164,6 +164,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
       checked(usage.rows[0].n < 20, 429, "好友申请过于频繁，请稍后再试");
       await db.query("INSERT INTO friend_attempts(sender) VALUES($1)", [account]);
       let target;
+      if (isUid && Number(raw) > 2147483647) return;
       if (isUid) {
         const r = await db.query(
           "SELECT account FROM auth_accounts WHERE uid=$1",

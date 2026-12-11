@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { pagePolicy } from "./security-headers.mjs";
-import { checkBlobQuota } from "./blob-quota.mjs";
 import { clientAddress } from "./request-security.mjs";
 import { serveMovie } from "./media.mjs";
 import { extname, relative, join, sep } from "node:path";
@@ -10,21 +9,18 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { people, uuid, isCode } from "../../packages/shared/demo.js";
 import { pool, locked } from "./db.mjs";
-import { pushApi, deliver, fail } from "./push.mjs";
 import { loadSms } from "./sms.mjs";
-import { roomsApi, roster } from "./rooms.mjs";
-import { loadAdmin, createAdminHandler } from "./admin.mjs";
-import {
-  registerByEmail,
-  loginByPassword,
-  updateCredentials,
-} from "./auth.mjs";
-import { handleNodePublicApi, issueRelayTicket, redeemRelayTicket } from "./nodes.mjs";
 
 if (process.env.NODE_ROLE === "relay") {
   const { startRelayNode } = await import("./relay.mjs");
   await startRelayNode();
 } else {
+const { checkBlobQuota } = await import("./blob-quota.mjs");
+const { pushApi, deliver, fail } = await import("./push.mjs");
+const { roomsApi, roster } = await import("./rooms.mjs");
+const { loadAdmin, createAdminHandler } = await import("./admin.mjs");
+const { handleNodePublicApi, issueRelayTicket, redeemRelayTicket } = await import("./nodes.mjs");
+const { registerByEmail, loginByPassword, updateCredentials } = await import("./auth.mjs");
 
 const origin = process.env.APP_ORIGIN || "http://127.0.0.1:18761";
 const cookie = origin.startsWith("https:") ? "__Host-ichat" : "ichat-local";

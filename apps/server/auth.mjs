@@ -136,6 +136,8 @@ export async function loginByPassword(body, address, startSession) {
   if (!verifyPassword(password, stored) || !queryRow?.password_hash) {
     recordAttempt(loginAttempts, address, windowMs);
     recordAttempt(accountFailures, accountKey, windowMs);
+    const failed = accountFailures.get(accountKey);
+    if (failed.count === 10) failed.resetAt = Date.now() + windowMs;
     throw fail(401, "账号或密码错误");
   }
   accountFailures.delete(accountKey);
