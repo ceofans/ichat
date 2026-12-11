@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { pagePolicy } from "../apps/server/security-headers.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { preview } from "vite";
@@ -9,9 +9,8 @@ const origin = "https://ichat.cool";
 const framePath = "/landing/visits-v1.html";
 const tag = "https://hm.baidu.com/hm.js?cac5b299bccf57465de324918ba61bba";
 const live = process.argv.includes("--live");
-const config = await readFile("deploy/hk/nginx-https.conf", "utf8");
-const defaultPolicy = config.match(/^    default "(default-src [^"]+)";/m)[1];
-const framePolicy = config.match(/^    \/landing\/visits-v1\.html "([^"]+)";/m)[1];
+const defaultPolicy = pagePolicy("/", origin);
+const framePolicy = pagePolicy(framePath, origin);
 const local = live ? null : await preview({
   root: "apps/web", build: { outDir: resolve("dist") }, preview: { host: "127.0.0.1", port: 0 },
 });

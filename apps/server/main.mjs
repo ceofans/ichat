@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { pagePolicy } from "./security-headers.mjs";
 import { checkBlobQuota } from "./blob-quota.mjs";
 import { clientAddress } from "./request-security.mjs";
 import { serveMovie } from "./media.mjs";
@@ -163,6 +164,8 @@ async function handle(req, res) {
     token = sessionHash(req);
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()");
   if (path === "/access") {
     const next = url.searchParams.get("next");
     const destination = ["/push", "/install"].includes(next) ? next : "/";
@@ -204,6 +207,14 @@ async function handle(req, res) {
     );
     if (!file || !["GET", "HEAD"].includes(method))
       throw fail(404, "页面不存在");
+    if (extname(file) === ".html" || path === "/sw.js") {
+      let relays = [];
+      if (file === staticFiles.get("/index.html")) {
+        const nodes = await pool.query("SELECT url FROM relay_nodes WHERE status='approved' AND version='relay-2' AND last_seen>now()-interval '3 minutes' ORDER BY id LIMIT 100").catch(() => ({rows:[]}));
+        relays = nodes.rows.map((n) => n.url);
+      }
+      res.setHeader("Content-Security-Policy", pagePolicy(path, origin, relays));
+    }
     res.setHeader("Content-Type", types[extname(file)]);
     if (path.startsWith("/assets/") || path.startsWith("/landing/"))
       res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
