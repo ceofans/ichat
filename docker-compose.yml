@@ -29,6 +29,9 @@ services:
       BIND_HOST: 0.0.0.0
       PORT: 18761
       DATABASE_URL: postgres://ichat:${POSTGRES_PASSWORD:-ichat_dev_password}@db:5432/ichat
+      BLOB_HOURLY_COUNT: ${BLOB_HOURLY_COUNT:-30}
+      BLOB_HOURLY_BYTES: ${BLOB_HOURLY_BYTES:-104857600}
+      BLOB_TOTAL_BYTES: ${BLOB_TOTAL_BYTES:-524288000}
       MESSAGE_TTL_DAYS: ${MESSAGE_TTL_DAYS:-7}
 
 volumes:

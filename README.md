@@ -119,3 +119,7 @@ docker compose -f docker-compose.relay.yml up -d --build
 ### 登录限速与反向代理
 
 默认按实际连接地址限速。仅在前置代理覆盖 X-Real-IP 且应用端口仅对该代理开放时，设置 TRUST_PROXY=1。TRUST_PROXY_PEERS 填写应用实际看到的可信代理 IP（逗号分隔，默认仅本机回环地址）。密码登录同时限制来源地址和账号；连续 10 次失败会触发 15 分钟限速。短信验证码独立计数。
+
+### 临时文件配额
+
+每个账号默认每小时最多上传 30 个文件、合计 100 MiB，待签收文件总量最多 500 MiB。BLOB_HOURLY_COUNT、BLOB_HOURLY_BYTES、BLOB_TOTAL_BYTES 可分别调整。签收后释放待签收额度，已使用的小时额度在一小时后释放。

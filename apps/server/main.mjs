@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { checkBlobQuota } from "./blob-quota.mjs";
 import { clientAddress } from "./request-security.mjs";
 import { serveMovie } from "./media.mjs";
 import { extname, relative, join, sep } from "node:path";
@@ -226,12 +227,20 @@ async function handle(req, res) {
     const members = await roster(pool, room, s.account);
     const targets = members.map((x) => x.account).filter((x) => x !== s.account);
     if (!targets.length) throw fail(409, "没有接收人");
+    const declared = Number(req.headers["content-length"] || 1);
+    await checkBlobQuota(pool, s.account, declared);
     const data = await readRaw(req, 10.6 * 1024 * 1024);
     const id = randomUUID();
-    await pool.query(
-      "INSERT INTO chat_blobs(id,room,sender,data,pending,expires) VALUES($1,$2,$3,$4,$5,now()+$6*interval '1 day')",
-      [id, room, s.account, data, targets, ttl],
-    );
+    await locked(async (db) => {
+      await checkBlobQuota(db, s.account, data.length);
+      const currentMembers = await roster(db, room, s.account);
+      const pending = currentMembers.map((m) => m.account).filter((a) => a !== s.account);
+      if (!pending.length) throw fail(409, "没有接收人");
+      await db.query(
+        "INSERT INTO chat_blobs(id,room,sender,data,pending,expires) VALUES($1,$2,$3,$4,$5,now()+$6*interval '1 day')",
+        [id, room, s.account, data, pending, ttl]);
+      await db.query("INSERT INTO blob_upload_usage(id,sender,bytes) VALUES($1,$2,$3)", [id,s.account,data.length]);
+    }, "blob:" + s.account);
     return json({ id });
   }
   if (path.startsWith("/api/rooms/blob/") && method === "GET") {
@@ -464,6 +473,7 @@ async function cleanup() {
   await pool.query("DELETE FROM admin_sessions WHERE expires<=now()");
   await pool.query("DELETE FROM demo_messages WHERE expires<=now()");
   await pool.query("DELETE FROM chat_packets WHERE expires<=now()");
+  await pool.query("DELETE FROM blob_upload_usage WHERE created<=now()-interval '1 hour'");
   await pool.query("DELETE FROM chat_blobs WHERE expires<=now()");
   await pool.query("DELETE FROM friend_attempts WHERE created<=now()-interval '1 hour'");
   await pool.query("DELETE FROM chat_invites WHERE expires<=now()");
