@@ -1,12 +1,14 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { attemptMap } from "./request-security.mjs";
 import { locked, pool } from "./db.mjs";
 import { fail } from "./push.mjs";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const UID_RE = /^\d{5,10}$/;
 
-const loginAttempts = new Map();
-const regAttempts = new Map();
+const loginAttempts = attemptMap();
+const regAttempts = attemptMap();
+const accountFailures = attemptMap();
 
 function hitLimit(map, key, max, windowMs, msg) {
   const now = Date.now();
@@ -51,6 +53,8 @@ export function hashPassword(password) {
   );
   return `scrypt:${salt}:${derived}`;
 }
+
+const dummyHash = hashPassword(randomBytes(32).toString("hex"));
 
 export function verifyPassword(password, stored) {
   if (typeof password !== "string" || typeof stored !== "string") return false;
@@ -122,18 +126,19 @@ export async function loginByPassword(body, address, startSession) {
     throw fail(400, "请输入正确的账号 ID（如 10001）或邮箱地址");
   }
 
-  if (!queryRow) {
-    recordAttempt(loginAttempts, address, 15 * 60 * 1000);
+  const accountKey = queryRow?.account || raw.toLowerCase();
+  const windowMs = 15 * 60 * 1000;
+  const limitMessage = "密码错误次数过多，请 15 分钟后再试";
+  // Recheck after the database lookup so concurrent requests share the same budget.
+  hitLimit(loginAttempts, address, 10, windowMs, limitMessage);
+  hitLimit(accountFailures, accountKey, 10, windowMs, limitMessage);
+  const stored = queryRow?.password_hash || dummyHash;
+  if (!verifyPassword(password, stored) || !queryRow?.password_hash) {
+    recordAttempt(loginAttempts, address, windowMs);
+    recordAttempt(accountFailures, accountKey, windowMs);
     throw fail(401, "账号或密码错误");
   }
-  if (!queryRow.password_hash) {
-    throw fail(400, "该账号尚未设置密码，请先用短信验证码登录后在「我的 → 账号与密码」中设置");
-  }
-  if (!verifyPassword(password, queryRow.password_hash)) {
-    recordAttempt(loginAttempts, address, 15 * 60 * 1000);
-    throw fail(401, "账号或密码错误");
-  }
-  loginAttempts.delete(address);
+  accountFailures.delete(accountKey);
 
   return await locked(async (db) => {
     await db.query(

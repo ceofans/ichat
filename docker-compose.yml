@@ -21,9 +21,11 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "${PORT:-18761}:18761"
+      - "127.0.0.1:${PORT:-18761}:18761"
     environment:
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:18761}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      TRUST_PROXY_PEERS: ${TRUST_PROXY_PEERS:-127.0.0.1,::1}
       BIND_HOST: 0.0.0.0
       PORT: 18761
       DATABASE_URL: postgres://ichat:${POSTGRES_PASSWORD:-ichat_dev_password}@db:5432/ichat

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { clientAddress } from "./request-security.mjs";
 import { serveMovie } from "./media.mjs";
 import { extname, relative, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -276,8 +277,7 @@ async function handle(req, res) {
   }
   if (path.startsWith("/api/sms/") && !sms) throw fail(503, "短信验证尚未配置");
   if (path === "/api/sms/send" && method === "POST") {
-    const address = req.headers["x-ichat-gateway"] === "verified"
-      ? req.headers["x-real-ip"] || req.socket.remoteAddress : req.socket.remoteAddress;
+    const address = clientAddress(req);
     return json(await sms.issue(body, address));
   }
   if (
@@ -288,10 +288,7 @@ async function handle(req, res) {
       path === "/api/auth/login")
   ) {
     const begin = (db, account) => startSession(db, account, token);
-    const address =
-      req.headers["x-ichat-gateway"] === "verified"
-        ? req.headers["x-real-ip"] || req.socket.remoteAddress
-        : req.socket.remoteAddress;
+    const address = clientAddress(req);
     let result;
     if (path === "/api/login") {
       if (typeof body.account !== "string" || !Object.hasOwn(people, body.account)) throw fail(400, "请选择测试账号");

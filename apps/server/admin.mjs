@@ -6,11 +6,12 @@ import {
 } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { clientAddress, attemptMap } from "./request-security.mjs";
 import { pool } from "./db.mjs";
 import { fail } from "./push.mjs";
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
-const attempts = new Map();
+const attempts = attemptMap();
 
 function checkRateLimit(ip) {
   const now = Date.now();
@@ -142,10 +143,7 @@ export function createAdminHandler({
 
     if (path === "/api/admin/login" && method === "POST") {
       if (!adminConfig) throw fail(503, "后台尚未配置管理员凭据");
-      const ip =
-        req.headers["x-real-ip"]?.toString() ||
-        req.socket.remoteAddress ||
-        "unknown";
+      const ip = clientAddress(req);
       checkRateLimit(ip);
       const body = await readJson(req, 2048);
       const userOk =

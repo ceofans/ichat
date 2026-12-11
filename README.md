@@ -115,3 +115,7 @@ docker compose -f docker-compose.relay.yml up -d --build
 - **商业用途需单独授权**：禁止未经授权将本项目（或其衍生版本）用于任何商业用途、对外收费服务、商业 SaaS 托管或集成至商业产品中。
 
 如需购买 **商业授权** 或定制合作，请通过官方主站 https://ichat.cool/ 或 GitHub Issues 联系项目维护者（`@ceofans`）。
+
+### 登录限速与反向代理
+
+默认按实际连接地址限速。仅在前置代理覆盖 X-Real-IP 且应用端口仅对该代理开放时，设置 TRUST_PROXY=1。TRUST_PROXY_PEERS 填写应用实际看到的可信代理 IP（逗号分隔，默认仅本机回环地址）。密码登录同时限制来源地址和账号；连续 10 次失败会触发 15 分钟限速。短信验证码独立计数。
