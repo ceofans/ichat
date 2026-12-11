@@ -112,7 +112,7 @@ export async function loginByPassword(body, address, startSession) {
   let queryRow;
   if (UID_RE.test(raw)) {
     const r = await pool.query(
-      "SELECT account, password_hash FROM auth_accounts WHERE uid = $1",
+      "SELECT account, password_hash FROM auth_accounts WHERE uid = $1::bigint",
       [Number(raw)],
     );
     queryRow = r.rows[0];
@@ -126,7 +126,7 @@ export async function loginByPassword(body, address, startSession) {
     throw fail(400, "请输入正确的账号 ID（如 10001）或邮箱地址");
   }
 
-  const accountKey = queryRow?.account || raw.toLowerCase();
+  const accountKey = queryRow?.account || (UID_RE.test(raw) ? String(Number(raw)) : raw.toLowerCase());
   const windowMs = 15 * 60 * 1000;
   const limitMessage = "密码错误次数过多，请 15 分钟后再试";
   // Recheck after the database lookup so concurrent requests share the same budget.

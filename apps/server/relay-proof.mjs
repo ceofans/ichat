@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 
 const mac = (key, channel, ticket, ip, stamp) => createHmac("sha256", key)
-  .update([channel,ticket,ip,stamp].join("\\n")).digest("hex");
+  .update([channel,ticket,ip,stamp].join("\n")).digest("hex");
 
 export function relayHeaders(credential, channel, ticket, ip) {
   const key = createHash("sha256").update(credential).digest("hex");

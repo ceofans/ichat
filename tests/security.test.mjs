@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { pool } from "../apps/server/db.mjs";
 import { clientAddress } from "../apps/server/request-security.mjs";
+import { relayHeaders, verifiedRelayAddress } from "../apps/server/relay-proof.mjs";
 import { pagePolicy } from "../apps/server/security-headers.mjs";
 import { loginByPassword } from "../apps/server/auth.mjs";
 import { checkBlobQuota } from "../apps/server/blob-quota.mjs";
@@ -45,4 +46,13 @@ test("main policy permits only approved node origins and isolates landing analyt
   assert.ok(policy.includes("wss://relay.example"));
   assert.ok(!policy.includes("invalid.example") && !policy.includes("hm.baidu.com"));
   assert.ok(pagePolicy("/landing/visits-v1.html",origin).includes("sandbox allow-scripts;"));
+});
+
+test("relay signs its observed address for one channel and one fresh ticket", () => {
+  const key = "test-node-credential";
+  const digest = createHash("sha256").update(key).digest("hex");
+  const headers = relayHeaders(key, "/live", "1".repeat(64), "192.0.2.7");
+  assert.equal(verifiedRelayAddress(digest, "/live", headers), "192.0.2.7");
+  assert.equal(verifiedRelayAddress(digest, "/ws", headers), undefined);
+  assert.equal(verifiedRelayAddress(digest, "/live", {...headers, "x-ichat-relay-time":"1000000000000"}), undefined);
 });
