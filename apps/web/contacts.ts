@@ -382,6 +382,7 @@ export function groupPanel(
 }
 export function roomDetails(room: Room, box: Mailbox, account: string) {
   const management = !room.direct && room.owner === account;
+  const changed = new Set(box.verifyChanges(room));
   const { el, close } = panel(
     room.direct ? "会话详情" : "群管理",
     "<h3>成员与设备指纹</h3><p>首次联系或更换设备时，请用另一种方式与对方核对指纹。</p>" +
@@ -389,7 +390,7 @@ export function roomDetails(room: Room, box: Mailbox, account: string) {
         .map(
           (m) =>
             '<div class="member-key"><strong>' +
-            safeText(memberName(m)) +
+            safeText(memberName(m)) + (changed.has(m) ? " · 设备已变更" : "") +
             "</strong><code>" +
             safeText(
               m.fingerprint?.match(/.{1,4}/g)?.join(" ") || "等待首次登录",
@@ -397,7 +398,7 @@ export function roomDetails(room: Room, box: Mailbox, account: string) {
             "</code></div>",
         )
         .join("") +
-      (box.verifyChanges(room).length
+      (changed.size
         ? '<button class="primary" id="trust">已核对，信任新设备</button>'
         : "") +
       (management ? '<button id="manage-members">编辑群名和成员</button>' : ""),
@@ -447,13 +448,16 @@ export function roomDetails(room: Room, box: Mailbox, account: string) {
         }
       };
     };
-  if (box.verifyChanges(room).length)
+  if (changed.size)
     el<HTMLButtonElement>("#trust").onclick = async () => {
+      const button = el<HTMLButtonElement>("#trust");
+      button.disabled = true;
       try {
         await box.trust(room);
         close();
         note("已更新设备指纹");
       } catch (e) {
+        button.disabled = false;
         err(e);
       }
     };

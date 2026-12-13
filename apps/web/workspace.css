@@ -481,11 +481,22 @@ html:has(.launch-screen), body:has(.launch-screen) {
   min-height: 58px;
   border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
-.head-name {
+.chathead .head-name {
   min-width: 0;
   flex: 1;
+  text-align: left;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  min-height: 40px;
+  color: inherit;
 }
-.head-name h2 {
+.head-name.needs-confirmation small {
+  color: #915000;
+  text-decoration: underline;
+}
+#room-title {
+  display: block;
   font-size: 17px;
   font-weight: 650;
   overflow: hidden;

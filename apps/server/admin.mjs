@@ -1,13 +1,12 @@
 import {
   createHash,
   randomBytes,
-  scryptSync,
-  timingSafeEqual,
 } from "node:crypto";
+import { hashPassword, verifyPassword } from "./passwords.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { clientAddress, attemptMap } from "./request-security.mjs";
-import { pool } from "./db.mjs";
+import { locked, pool } from "./db.mjs";
 import { fail } from "./push.mjs";
 
 const hash = (text) => createHash("sha256").update(text).digest("hex");
@@ -31,18 +30,6 @@ function recordFailure(ip) {
   } else {
     entry.count++;
   }
-}
-
-function verifyPassword(password, stored) {
-  if (typeof password !== "string" || typeof stored !== "string") return false;
-  const parts = stored.split(":");
-  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
-  const [, saltHex, keyHex] = parts;
-  if (!/^[0-9a-f]+$/i.test(saltHex) || !/^[0-9a-f]+$/i.test(keyHex))
-    return false;
-  const derived = scryptSync(password, Buffer.from(saltHex, "hex"), 32);
-  const expected = Buffer.from(keyHex, "hex");
-  return derived.length === expected.length && timingSafeEqual(derived, expected);
 }
 
 export async function loadAdmin() {
@@ -85,16 +72,8 @@ export function createAdminHandler({
     "; Path=/; HttpOnly; SameSite=Strict" +
     (origin.startsWith("https:") ? "; Secure" : "");
 
-  function hashPassword(password) {
-    const salt = randomBytes(16).toString("hex");
-    const derived = scryptSync(password, Buffer.from(salt, "hex"), 32).toString(
-      "hex",
-    );
-    return `scrypt:${salt}:${derived}`;
-  }
-
-  async function activePasswordHash() {
-    const { rows } = await pool.query(
+  async function activePasswordHash(db = pool) {
+    const { rows } = await db.query(
       "SELECT password_hash FROM admin_credentials WHERE username=$1",
       [adminConfig.username],
     );
@@ -149,18 +128,23 @@ export function createAdminHandler({
       const userOk =
         typeof body.username === "string" &&
         body.username.trim() === adminConfig.username;
-      const passOk = verifyPassword(body.password, await activePasswordHash());
+      const stored = await activePasswordHash();
+      const passOk = await verifyPassword(body.password, stored);
+      checkRateLimit(ip);
       if (!userOk || !passOk) {
         recordFailure(ip);
         throw fail(401, "管理员账号或密码错误");
       }
-      attempts.delete(ip);
       const secret = randomBytes(32).toString("hex");
-      await pool.query("DELETE FROM admin_sessions WHERE expires<=now()");
-      await pool.query(
-        "INSERT INTO admin_sessions(token_hash, username, expires) VALUES($1, $2, now() + interval '12 hours')",
-        [hash(secret), adminConfig.username],
-      );
+      await locked(async (db) => {
+        if (stored !== await activePasswordHash(db)) throw fail(401, "管理员账号或密码错误");
+        await db.query("DELETE FROM admin_sessions WHERE expires<=now()");
+        await db.query(
+          "INSERT INTO admin_sessions(token_hash, username, expires) VALUES($1, $2, now() + interval '12 hours')",
+          [hash(secret), adminConfig.username],
+        );
+      }, "admin:" + adminConfig.username);
+      attempts.delete(ip);
       res.setHeader(
         "Set-Cookie",
         `${cookieName}=${secret}${cookieFlags}; Max-Age=43200`,
@@ -185,23 +169,27 @@ export function createAdminHandler({
       const body = await readJson(req, 2048);
       const current = typeof body.currentPassword === "string" ? body.currentPassword : "";
       const next = typeof body.newPassword === "string" ? body.newPassword : "";
-      if (!verifyPassword(current, await activePasswordHash())) {
+      const stored = await activePasswordHash();
+      if (!(await verifyPassword(current, stored))) {
         throw fail(400, "当前密码不正确");
       }
       if (next.length < 8 || next.length > 128) {
         throw fail(400, "新密码长度需为 8 至 128 位");
       }
-      const nextHash = hashPassword(next);
-      await pool.query(
-        `INSERT INTO admin_credentials(username, password_hash, updated)
-         VALUES($1, $2, now())
-         ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, updated=now()`,
-        [admin.username, nextHash],
-      );
-      await pool.query(
-        "DELETE FROM admin_sessions WHERE username=$1 AND token_hash<>$2",
-        [admin.username, admin.tokenHash],
-      );
+      const nextHash = await hashPassword(next);
+      await locked(async (db) => {
+        if (stored !== await activePasswordHash(db)) throw fail(409, "密码已变更，请重新登录");
+        await db.query(
+          `INSERT INTO admin_credentials(username, password_hash, updated)
+           VALUES($1, $2, now())
+           ON CONFLICT(username) DO UPDATE SET password_hash=excluded.password_hash, updated=now()`,
+          [admin.username, nextHash],
+        );
+        await db.query(
+          "DELETE FROM admin_sessions WHERE username=$1 AND token_hash<>$2",
+          [admin.username, admin.tokenHash],
+        );
+      }, "admin:" + admin.username);
       return sendJson(res, 200, { ok: true });
     }
 

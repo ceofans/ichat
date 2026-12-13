@@ -1,4 +1,6 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { hashPassword, verifyPassword } from "./passwords.mjs";
+export { hashPassword, verifyPassword } from "./passwords.mjs";
 import { attemptMap } from "./request-security.mjs";
 import { locked, pool } from "./db.mjs";
 import { fail } from "./push.mjs";
@@ -46,27 +48,7 @@ export function checkPassword(value) {
   return value;
 }
 
-export function hashPassword(password) {
-  const salt = randomBytes(16).toString("hex");
-  const derived = scryptSync(password, Buffer.from(salt, "hex"), 32).toString(
-    "hex",
-  );
-  return `scrypt:${salt}:${derived}`;
-}
-
-const dummyHash = hashPassword(randomBytes(32).toString("hex"));
-
-export function verifyPassword(password, stored) {
-  if (typeof password !== "string" || typeof stored !== "string") return false;
-  const parts = stored.split(":");
-  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
-  const [, saltHex, keyHex] = parts;
-  if (!/^[0-9a-f]+$/i.test(saltHex) || !/^[0-9a-f]+$/i.test(keyHex))
-    return false;
-  const derived = scryptSync(password, Buffer.from(saltHex, "hex"), 32);
-  const expected = Buffer.from(keyHex, "hex");
-  return derived.length === expected.length && timingSafeEqual(derived, expected);
-}
+const dummyHash = await hashPassword(randomBytes(32).toString("hex"));
 
 export async function registerByEmail(body, address, startSession) {
   hitLimit(
@@ -78,7 +60,8 @@ export async function registerByEmail(body, address, startSession) {
   );
   const email = cleanEmail(body.email);
   const password = checkPassword(body.password);
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
+  hitLimit(regAttempts, address, 10, 3600000, "注册过于频繁，请稍后再试");
   recordAttempt(regAttempts, address, 60 * 60 * 1000);
 
   return await locked(async (db) => {
@@ -133,7 +116,10 @@ export async function loginByPassword(body, address, startSession) {
   hitLimit(loginAttempts, address, 10, windowMs, limitMessage);
   hitLimit(accountFailures, accountKey, 10, windowMs, limitMessage);
   const stored = queryRow?.password_hash || dummyHash;
-  if (!verifyPassword(password, stored) || !queryRow?.password_hash) {
+  const matches = await verifyPassword(password, stored);
+  hitLimit(loginAttempts, address, 10, windowMs, limitMessage);
+  hitLimit(accountFailures, accountKey, 10, windowMs, limitMessage);
+  if (!matches || !queryRow?.password_hash) {
     recordAttempt(loginAttempts, address, windowMs);
     recordAttempt(accountFailures, accountKey, windowMs);
     const failed = accountFailures.get(accountKey);
@@ -143,10 +129,11 @@ export async function loginByPassword(body, address, startSession) {
   accountFailures.delete(accountKey);
 
   return await locked(async (db) => {
-    await db.query(
-      "UPDATE auth_accounts SET last_login = now() WHERE account = $1",
-      [queryRow.account],
+    const valid = await db.query(
+      "UPDATE auth_accounts SET last_login = now() WHERE account = $1 AND password_hash = $2",
+      [queryRow.account, stored],
     );
+    if (!valid.rowCount) throw fail(401, "账号或密码错误");
     return startSession(db, queryRow.account);
   }, "account:" + queryRow.account);
 }
@@ -165,7 +152,7 @@ export async function updateCredentials(account, body) {
   }
   const nextEmail = hasEmail ? cleanEmail(body.email) : null;
   const nextPasswordHash = hasNewPassword
-    ? hashPassword(checkPassword(body.newPassword))
+    ? await hashPassword(checkPassword(body.newPassword))
     : null;
 
   return await locked(async (db) => {
@@ -178,7 +165,7 @@ export async function updateCredentials(account, body) {
     if (hasNewPassword && cur.password_hash) {
       const current =
         typeof body.currentPassword === "string" ? body.currentPassword : "";
-      if (!verifyPassword(current, cur.password_hash)) {
+      if (!(await verifyPassword(current, cur.password_hash))) {
         throw fail(400, "当前密码不正确");
       }
     }

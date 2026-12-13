@@ -41,8 +41,11 @@ const sockets = new WebSocketServer({
 });
 const signals = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false });
 const probes = new WebSocketServer({ noServer: true, maxPayload: 128 });
-function notifyRooms(accounts) {
-  for (const ws of signals.clients) if (accounts.includes(ws.session.account)) send(ws,{type:"changed"});
+function notifyRooms(accounts, type = "changed") {
+  const targets = new Set(accounts);
+  for (const ws of signals.clients) {
+    if (targets.has(ws.session.account)) send(ws, { type });
+  }
 }
 const log = (event) => console.error(JSON.stringify({ event }));
 const hash = (text) => createHash("sha256").update(text).digest("hex");

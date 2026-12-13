@@ -99,13 +99,18 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
         "恢复密钥需要重新登录，并在五分钟内操作",
       );
       const nextAvatar = hasAvatar ? avatarVal : (old.rows[0]?.avatar ?? null);
+      const alias = isDemo(account) ? people[account] : b.name.trim();
+      const prior = old.rows[0];
+      if (prior && prior.device === s.device && prior.alias === alias &&
+          prior.public_key === b.key && prior.fingerprint === b.fingerprint &&
+          prior.avatar === nextAvatar) return [];
       await db.query(
         `INSERT INTO chat_profiles(account,alias,public_key,fingerprint,device,avatar) VALUES ($1,$2,$3,$4,$5,$6)
         ON CONFLICT(account) DO UPDATE SET
         alias=excluded.alias,public_key=excluded.public_key,fingerprint=excluded.fingerprint,device=excluded.device,avatar=excluded.avatar`,
         [
           account,
-          isDemo(account) ? people[account] : b.name.trim(),
+          alias,
           b.key,
           b.fingerprint,
           s.device,
@@ -323,12 +328,15 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
   }
   if (action === "page") {
     checked(Number.isSafeInteger(b.after) && b.after >= 0, 400, "同步位置无效");
+    const before = b.pendingBefore ?? null;
+    checked(before === null || (Number.isSafeInteger(before) && before > 0), 400, "同步位置无效");
     const { rows } = await pool.query(
       `SELECT p.id,p.room,p.sender,p.device,p.seq::float8,p.created,p.pending,
       CASE WHEN $1=ANY(p.pending) THEN p.content END content FROM chat_packets p
       JOIN chat_members m ON m.room=p.room AND m.account=$1 WHERE p.seq>$2 AND p.expires>now()
-      AND (p.sender=$1 OR $1=ANY(p.targets)) ORDER BY p.seq LIMIT 32`,
-      [account, b.after],
+      AND (p.sender=$1 OR $1=ANY(p.targets))
+      AND ($3::bigint IS NULL OR (p.seq <= $3 AND $1=ANY(p.pending))) ORDER BY p.seq LIMIT 32`,
+      [account, b.after, before],
     );
     const batch = [];
     let bytes = 0;
@@ -400,7 +408,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
       );
       return { pending: targets };
     }, "room:" + b.room);
-    notify(result.pending);
+    notify(result.pending, "messages");
     notifyPush(result.pending);
     return result;
   }
@@ -423,7 +431,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
         ),
       "ack:" + account,
     );
-    notify([...new Set(rows.map((x) => x.sender))]);
+    notify(rows.map((x) => x.sender), "messages");
     return {};
   }
   throw fail(404, "接口不存在");

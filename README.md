@@ -23,6 +23,34 @@
 
 ---
 
+## 项目目录结构 / Project Structure
+
+```text
+apps/
+  server/             # Node.js 后端（认证、房间/密文包、≤10MB加密文件、中继加速节点、管理后台、安全头与限流）
+    001..012-*.sql    # PostgreSQL 增量迁移脚本
+    main.mjs          # 主服务入口（支持 Hub 主枢纽 / Relay 中继模式）
+    auth.mjs          # 邮箱注册、ID/邮箱密码登录与凭据更新
+    passwords.mjs     # 异步 scrypt 密码哈希与校验
+    rooms.mjs         # 好友申请/同意、群组与密文消息队列
+    nodes.mjs         # 全球加速节点目录、心跳与票据签名
+    relay.mjs         # 无状态社区中继加速模式
+    admin.mjs         # /admin 管理后台接口
+    blob-quota.mjs    # 上传限额与暂存容量控制
+    request-security.mjs / security-headers.mjs / relay-proof.mjs
+  web/                # TypeScript + Vite 前端 PWA（本地优先 IndexedDB + OpenPGP/AES-GCM）
+    workspace.ts      # 主聊天工作台、语音/表情/文件拖拽、节点测速
+    mailbox.ts        # 端到端加解密、本地持久化与增量同步
+    message-index.ts  # 本地消息索引与高效历史分页
+    preview.ts        # 按需懒加载文档预览（TXT/CSV/PDF/Word/Excel/音视频）
+    admin.ts          # 独立管理后台前端
+packages/shared/      # 前后端共享常量与校验规则
+scripts/              # Vite 构建与离线资源清单生成
+tests/                # 协议单测、安全单测与端到端浏览器验证脚本
+```
+
+---
+
 ## 快速自托管部署 / Quick Self-Host (Docker Compose)
 
 > 只需安装 Docker 与 Docker Compose，3 分钟即可搭建独立节点。

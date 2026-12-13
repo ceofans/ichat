@@ -5,7 +5,7 @@ import { pool } from "../apps/server/db.mjs";
 import { clientAddress } from "../apps/server/request-security.mjs";
 import { relayHeaders, verifiedRelayAddress } from "../apps/server/relay-proof.mjs";
 import { pagePolicy } from "../apps/server/security-headers.mjs";
-import { loginByPassword } from "../apps/server/auth.mjs";
+import { loginByPassword, hashPassword, verifyPassword } from "../apps/server/auth.mjs";
 import { checkBlobQuota } from "../apps/server/blob-quota.mjs";
 
 test("client address accepts only a configured proxy peer", () => {
@@ -32,6 +32,17 @@ test("password failures share an account budget across its aliases", async (t) =
     await assert.rejects(loginByPassword({identifier,password:"fixture"}, "test-"+i), {status:401});
   }
   await assert.rejects(loginByPassword({identifier:"10001",password:"fixture"}, "other-fixture"), {status:429});
+});
+
+test("asynchronous password checks use the existing format and yield to the event loop", async () => {
+  const password = randomUUID();
+  const saved = await hashPassword(password);
+  assert.match(saved, /^scrypt:[0-9a-f]{32}:[0-9a-f]{64}$/);
+  let yielded = false;
+  setImmediate(() => { yielded = true; });
+  const checks = await Promise.all([verifyPassword(password, saved), verifyPassword("wrong", saved)]);
+  assert.equal(yielded, true);
+  assert.deepEqual(checks, [true, false]);
 });
 
 test("upload budget checks hourly count, bytes and pending bytes", async () => {

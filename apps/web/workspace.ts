@@ -10,7 +10,7 @@ import {
   type Room,
   type Body,
 } from "./mailbox";
-import { friendRequests, groupPanel, invitePanel, scanPanel } from "./contacts";
+import { friendRequests, groupPanel, invitePanel, roomDetails, scanPanel } from "./contacts";
 import { bindHoldVoice, warmMicPermission } from "./voice";
 import { prepareSendTone, playSendTone } from "./send-tone";
 import { people, phrases } from "../../packages/shared/demo.js";
@@ -41,7 +41,7 @@ export async function workspace(s: any) {
       )
       .join("")}</nav></aside>
     <article class="conversation"><div class="chathead"><button class="icon" id="goBack" aria-label="返回消息">${icon("back")}</button>
-    <div class="head-name"><h2 id="room-title">消息</h2><small id="conn" role="status">正在联机…</small></div>
+    <button class="head-name" id="room-details" aria-label="会话详情"><span id="room-title">消息</span><small id="conn" role="status">正在联机…</small></button>
     <div class="head-actions"><button class="icon" id="call" aria-label="语音通话">${icon("phone")}</button><button class="icon" id="video" aria-label="视频通话">${icon("video")}</button></div></div>
     <div class="chatbody" id="history" aria-label="聊天记录" role="region"></div>
     <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true">
@@ -64,7 +64,8 @@ export async function workspace(s: any) {
     voiceMode = false,
     lastList = "",
     lastHistory = "",
-    limit = 45,
+    historyEnd = 0,
+    historyRoom = "",
     stickBottom = true,
     waiting = false,
     retired = false;
@@ -117,9 +118,9 @@ export async function workspace(s: any) {
         playSendTone();
       } catch {}
   };
-  const old = ((await read("messages")) || []).filter(
+  const old = demo ? ((await read("messages")) || []).filter(
     (m) => !m.room && Number.isInteger(m.code),
-  );
+  ) : [];
   const name = (room: Room) => roomName(room, s.account),
     active = () => box?.rooms.find((r) => r.id === activeId);
   const urls = new Map<string, string>();
@@ -190,7 +191,7 @@ export async function workspace(s: any) {
     );
   };
   const recent = (room: Room) =>
-    box.rows.filter((x) => x.room === room.id).at(-1);
+    box.latest(room.id);
   function formatBytes(n: number) {
     if (n < 1024) return n + " B";
     if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
@@ -280,9 +281,8 @@ export async function workspace(s: any) {
       m === "application/vnd.ms-excel"
     );
   }
-  function summary(m: any) {
+  function summary(m: any, b = m && box.body(m.id)) {
     if (!m) return "";
-    const b = box.body(m.id);
     if (b?.kind === "text") return b.text;
     if (b?.kind === "voice") return "[语音] " + b.seconds + " 秒";
     if (b?.kind === "file")
@@ -326,25 +326,46 @@ export async function workspace(s: any) {
     updateDraft();
     setTimeout(() => draft.focus(), 0);
   }
-  function history(room?: Room) {
-    const list = room ? box.rows.filter((m) => m.room === room.id) : [];
-    const legacy = demo && room?.direct ? old : [];
+  async function renderHistory(room?: Room) {
+    const area = q("history");
+    if (historyRoom !== activeId) {
+      historyRoom = activeId;
+      historyEnd = 0;
+      area.replaceChildren();
+      stickBottom = true;
+    }
+    const list = room ? box.timeline(room.id)?.messages || [] : [];
+    const combined = demo && room?.direct && old.length
+      ? [...old, ...list].sort((a, b) => a.created.localeCompare(b.created))
+      : list;
+    const end = Math.min(combined.length, historyEnd || combined.length);
+    const visible = combined.slice(Math.max(0, end - 45), end);
     const signature = JSON.stringify([
-      room?.id,
-      limit,
-      legacy.length,
-      list.map((x) => [x.id, x.status]),
+      room?.id, historyEnd, visible.map((x) => [x.id, x.status]),
     ]);
     if (signature === lastHistory) return;
     lastHistory = signature;
-    const area = q("history"),
-      atEnd =
-        stickBottom ||
-        area.scrollHeight === 0 ||
-        area.scrollHeight - area.scrollTop - area.clientHeight < 120;
-    const combined = [...legacy, ...list].sort((a, b) =>
-      a.created.localeCompare(b.created),
-    );
+    const atEnd = !historyEnd && (stickBottom || area.scrollHeight === 0 ||
+      area.scrollHeight - area.scrollTop - area.clientHeight < 120);
+    let bodies: Map<string, Body>;
+    try {
+      bodies = await box.page(visible.filter((m) => m.room).map((m) => m.id));
+    } catch (error) {
+      if (lastHistory === signature) lastHistory = "";
+      throw error;
+    }
+    if (lastHistory !== signature || retired) return;
+    const keep = new Set<string>();
+    for (const [id, body] of bodies) {
+      if (body.kind === "file") keep.add(body.blobId);
+      if (body.kind === "voice") keep.add(id);
+    }
+    for (const [id, url] of urls) {
+      if (keep.has(id) || id === playingVoiceId || document.querySelector("dialog[open]")) continue;
+      URL.revokeObjectURL(url);
+      urls.delete(id);
+      blobs.delete(id);
+    }
     if (combined.length === 0) {
       if (!room) {
         area.innerHTML = `<div class="chat-blank"><img src="/icon.svg" width="56" height="56" alt=""><strong>暂无选中的会话</strong></div>`;
@@ -357,19 +378,19 @@ export async function workspace(s: any) {
       return;
     }
     const frag = document.createDocumentFragment();
-    if (combined.length > limit) {
+    if (end > 45) {
       const more = document.createElement("button");
       more.className = "older";
       more.textContent = "查看更早消息";
       more.onclick = () => {
         stickBottom = false;
-        limit += 45;
-        history(room);
+        historyEnd = end - 45;
+        paint();
       };
       frag.append(more);
     }
     let date = "";
-    for (const m of combined.slice(-limit)) {
+    for (const m of visible) {
       const day = new Date(m.created).toLocaleDateString("zh-CN");
       if (day !== date) {
         date = day;
@@ -379,7 +400,7 @@ export async function workspace(s: any) {
         frag.append(d);
       }
       const mine = m.sender === s.account,
-        b = box.body(m.id),
+        b = bodies.get(m.id),
         row = document.createElement("div");
       row.className = "message " + (mine ? "out" : "in");
       if (!mine && !room?.direct) {
@@ -444,7 +465,8 @@ export async function workspace(s: any) {
             void box
               .loadFile(b)
               .then((blob) => {
-                const u = URL.createObjectURL(blob);
+                if (!img.isConnected) return;
+                const u = urls.get(b.blobId) || URL.createObjectURL(blob);
                 urls.set(b.blobId, u);
                 img.src = u;
               })
@@ -515,7 +537,7 @@ export async function workspace(s: any) {
           bubble.append(card);
         }
       } else {
-        bubble.textContent = m.room ? summary(m) : phrases[m.code];
+        bubble.textContent = m.room ? summary(m, b) : phrases[m.code];
       }
       const stamp = document.createElement("small");
       stamp.textContent =
@@ -533,7 +555,19 @@ export async function workspace(s: any) {
       row.append(bubble, stamp);
       frag.append(row);
     }
+    if (historyEnd) {
+      const newer = document.createElement("button");
+      newer.className = "older";
+      newer.textContent = "查看更新消息";
+      newer.onclick = () => {
+        historyEnd = end + 45 >= combined.length ? 0 : end + 45;
+        if (!historyEnd) stickBottom = true;
+        paint();
+      };
+      frag.append(newer);
+    }
     area.replaceChildren(frag);
+    if (historyEnd) area.scrollTop = 0;
     if (atEnd) {
       stickBottom = false;
       scrollToBottom();
@@ -551,6 +585,8 @@ export async function workspace(s: any) {
     }
     const r = active();
     q("room-title").textContent = r ? name(r) : "";
+    q("room-details").hidden = !r;
+    q("room-details").setAttribute("aria-label", (r ? name(r) + "，" : "") + "会话详情");
     for (const id of ["call", "video"]) q(id).hidden = !r?.direct;
     q("search-room").hidden = tab === "profile" || tab === "discover";
     form.hidden = !r;
@@ -562,6 +598,7 @@ export async function workspace(s: any) {
         : box.status === "已连接" && r.members.some((m) => !m.key)
           ? "等待对方首次登录"
           : box.status;
+    q("room-details").classList.toggle("needs-confirmation", !!r && !!box.verifyChanges(r).length);
     connection.hidden = !r || connection.textContent === "已连接";
     const filter = (q("search-input") as HTMLInputElement).value
       .trim()
@@ -658,9 +695,7 @@ export async function workspace(s: any) {
           peerMember = room.direct
             ? room.members.find((m) => m.account !== s.account)
             : undefined,
-          unread = box.rows.filter(
-            (x) => x.room === room.id && x.unread,
-          ).length;
+          unread = box.timeline(room.id)?.unread || 0;
         html +=
           '<button class="person ' +
           (room.id === activeId ? "current" : "") +
@@ -692,18 +727,13 @@ export async function workspace(s: any) {
       lastList = html;
       q("list").innerHTML = html;
     }
-    history(r);
+    void renderHistory(r).then(() => {
+      if (r && !retired && activeId === r.id && !historyEnd && tab === "messages" &&
+          !document.hidden && (!narrow.matches || mobile) && box.timeline(r.id)?.unread)
+        return box.markRead(r.id).then(paint);
+    }).catch(err);
     updateDraft();
-    if (
-      r &&
-      tab === "messages" &&
-      !document.hidden &&
-      (!narrow.matches || mobile) &&
-      box.rows.some((x) => x.room === r.id && x.unread)
-    ) {
-      void box.markRead(r.id).then(paint).catch(err);
-    }
-    const n = box.rows.filter((x) => x.unread).length;
+    const n = box.unread;
     try {
       (n
         ? (navigator as any).setAppBadge?.(n)
@@ -726,7 +756,7 @@ export async function workspace(s: any) {
     tab = "messages";
     const wasMobile = mobile;
     mobile = true;
-    limit = 45;
+    historyEnd = 0;
     stickBottom = true;
     lastHistory = "";
     layout.classList.add("opened");
@@ -758,6 +788,10 @@ export async function workspace(s: any) {
       note("请选择一个单聊联系人");
       return;
     }
+    if (box.verifyChanges(room).length) {
+      note("请先在会话详情核对设备指纹");
+      return;
+    }
     const peer = room.members.find((m) => m.account !== s.account)!;
     (await transport()).start(room.id, peer.account, mode, file);
   }
@@ -775,6 +809,7 @@ export async function workspace(s: any) {
     if (file.size <= CLOUD_LIMIT) {
       note("正在加密发送文件…");
       if (sound) prepareSendTone();
+      historyEnd = 0;
       await box.sendFile(room.id, file);
       return;
     }
@@ -867,14 +902,24 @@ export async function workspace(s: any) {
     if (id === "backup") {
       const p = panel(
         "加密备份与恢复",
-        '<p>备份包含本机可读的聊天和设备密钥。换机时请在重新登录后五分钟内恢复，并使用原口令。</p><label for="backup-pass">备份口令</label><input id="backup-pass" type="password" autocomplete="off"><button id="export-backup">导出加密备份</button><a id="download-backup" hidden download="ichat-backup.asc">下载备份</a><label for="backup-file">选择要恢复的备份</label><input id="backup-file" type="file" accept=".asc"><button id="restore-backup">合并记录并恢复设备密钥</button><p role="status"></p>',
+        '<p>备份包含本机可读的聊天、已保存的附件和设备密钥。换机时请在重新登录后五分钟内恢复，并使用原口令。</p><label for="backup-pass">备份口令</label><input id="backup-pass" type="password" autocomplete="off"><button id="export-backup">导出加密备份</button><a id="download-backup" hidden download="ichat-backup.asc">下载备份</a><label for="backup-file">选择要恢复的备份</label><input id="backup-file" type="file" accept=".asc"><button id="restore-backup">合并记录并恢复设备密钥</button><p role="status"></p>',
       );
       const message = p.el("[role=status]"),
         pass = p.el<HTMLInputElement>("#backup-pass");
       let href = "";
+      const busy = (value: boolean) => {
+        p.el<HTMLButtonElement>("#export-backup").disabled = value;
+        p.el<HTMLButtonElement>("#restore-backup").disabled = value;
+      };
       p.el("#export-backup").onclick = async () => {
+        busy(true);
+        message.textContent = "正在加密备份…";
+        p.el("#download-backup").hidden = true;
         try {
-          const encoded = await box.backup(pass.value);
+          let missing = 0;
+          const encoded = await box.backup(pass.value, (count) => { missing = count; });
+          if (!p.dialog.open) return;
+          message.textContent = missing ? "有 " + missing + " 个附件未保存在本机，备份仅含其消息记录" : "";
           if (href) URL.revokeObjectURL(href);
           href = URL.createObjectURL(
             new Blob([encoded], { type: "application/octet-stream" }),
@@ -885,6 +930,8 @@ export async function workspace(s: any) {
           link.click();
         } catch (e) {
           message.textContent = e.message;
+        } finally {
+          busy(false);
         }
       };
       p.el("#restore-backup").onclick = async () => {
@@ -893,10 +940,13 @@ export async function workspace(s: any) {
           message.textContent = "请选择备份文件";
           return;
         }
+        busy(true);
+        message.textContent = "正在恢复备份…";
         try {
           await box.restore(file, pass.value);
         } catch (e) {
           message.textContent = e.message;
+          busy(false);
         }
       };
       p.dialog.addEventListener("close", () => {
@@ -1055,8 +1105,16 @@ export async function workspace(s: any) {
           if (retired || socket !== ws) return;
           const packet = JSON.parse(e.data);
           if (packet.type === "rtc" || packet.type === "absent") {
+            if (packet.type === "rtc" && packet.kind === "request") {
+              const room = box.rooms.find((x) => x.id === packet.room);
+              if (!room || box.verifyChanges(room).length) {
+                ws.send(JSON.stringify({ type: "rtc", room: packet.room, to: packet.from,
+                  id: packet.id, mode: packet.mode, kind: "end" }));
+                return;
+              }
+            }
             await (await transport()).receive(packet);
-          } else void box.pump().catch(err);
+          } else void box.pump(packet.type !== "messages").catch(err);
         })
         .catch(err);
     };
@@ -1177,6 +1235,10 @@ export async function workspace(s: any) {
       (q("search-input") as HTMLInputElement).value = "";
       paint();
     };
+  q("room-details").onclick = () => {
+    const room = active();
+    if (room) roomDetails(room, box, s.account);
+  };
   q("goBack").onclick = () => {
     if (narrow.matches && history.state?.ichatRoom) {
       history.back();
@@ -1383,6 +1445,7 @@ export async function workspace(s: any) {
     async (body) => {
       const target = activeId;
       if (!target) return;
+      historyEnd = 0;
       await box.queue(target, body);
     },
   );
@@ -1408,6 +1471,7 @@ export async function workspace(s: any) {
     updateDraft();
     try {
       stickBottom = true;
+      historyEnd = 0;
       await box.queue(room, { kind: "text", text: value.trim() });
       if (activeId === room && draft.value === value) draft.value = "";
       else if (drafts.get(room) === value) drafts.delete(room);
@@ -1433,8 +1497,12 @@ export async function workspace(s: any) {
       void box.pump().catch(err);
     }
   });
+  let lastPoll = Date.now();
   const timer = window.setInterval(() => {
-    if (!document.hidden) void box.pump().catch(err);
+    if (document.hidden || !navigator.onLine) return;
+    if (socket?.readyState === WebSocket.OPEN && Date.now() - lastPoll < 144000) return;
+    lastPoll = Date.now();
+    void box.pump().catch(err);
   }, 12000);
   window.addEventListener("pagehide", (e) => {
     if (!e.persisted) {

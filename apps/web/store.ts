@@ -80,27 +80,41 @@ export const getFile = (id: string) => read("files", id);
 export async function deviceWrite(
   device: string,
   work: (t: IDBTransaction) => void,
+  includeFiles = false,
 ) {
-  await tx(["messages", "meta"], "readwrite", (t) => {
+  const stores = includeFiles
+    ? ["messages", "meta", "files"]
+    : ["messages", "meta"];
+  let current = false;
+  await tx(stores, "readwrite", (t) => {
     const r = t.objectStore("meta").get("identity");
     r.onsuccess = () => {
-      if (r.result?.device === device) work(t);
+      if (r.result?.device !== device) return;
+      current = true;
+      work(t);
     };
   });
+  if (!current) throw Error("本机会话已变更，请重新打开聊天页");
 }
 export async function change(
   device: string,
   id: string,
   update: (v: any) => any,
+  fileId?: string,
 ) {
+  let saved;
   await deviceWrite(device, (t) => {
     const s = t.objectStore("messages"),
       r = s.get(id);
     r.onsuccess = () => {
-      const v = update(r.result);
-      if (v) s.put(v);
+      saved = update(r.result);
+      if (saved) {
+        s.put(saved);
+        if (fileId) t.objectStore("meta").put(id, "download:" + fileId);
+      }
     };
   });
+  return saved;
 }
 export async function mergePage(rows: any[], account: string, device: string) {
   await deviceWrite(device, (t) => {
@@ -149,4 +163,46 @@ export async function setIdentity(s: any) {
       metaStore.put(s, "identity");
     };
   });
+}
+
+export async function messageBatch(after?: string) {
+  let rows: any[] = [];
+  await tx(["messages"], "readonly", (t) => {
+    const range =
+      after !== undefined ? IDBKeyRange.lowerBound(after, true) : undefined;
+    const req = t.objectStore("messages").getAll(range, 256);
+    req.onsuccess = () => {
+      rows = req.result;
+    };
+  });
+  return rows;
+}
+
+export async function readMessages(ids: string[]) {
+  const rows: any[] = [];
+  await tx(["messages"], "readonly", (t) => {
+    const store = t.objectStore("messages");
+    for (const id of ids) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (req.result) rows.push(req.result);
+      };
+    }
+  });
+  return rows;
+}
+
+export async function pendingFiles() {
+  const jobs = new Map<string, string>();
+  await tx(["meta"], "readonly", (t) => {
+    const range = IDBKeyRange.bound("download:", "download;");
+    const req = t.objectStore("meta").openCursor(range);
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      jobs.set(String(c.key).slice("download:".length), c.value);
+      c.continue();
+    };
+  });
+  return jobs;
 }

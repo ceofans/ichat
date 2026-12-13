@@ -22,6 +22,7 @@ type Session = {
   ice: RTCIceCandidateInit[];
   writer?: FileSystemWritableFileStream;
   chunks: BlobPart[];
+  blocks: Blob[];
   url?: string;
   paused: boolean;
   hash: ReturnType<typeof sha256.create>;
@@ -68,6 +69,7 @@ export function direct(signal: (packet: any) => void) {
     }
     disconnect(s);
     if (s.writer) void s.writer.abort().catch(() => {});
+    s.chunks.length = s.blocks.length = 0;
     if (s.url) URL.revokeObjectURL(s.url);
     if (s.dialog.open) s.dialog.close();
   }
@@ -119,6 +121,7 @@ export function direct(signal: (packet: any) => void) {
       el,
       ice: [],
       chunks: [],
+      blocks: [],
       paused: false,
       hash: sha256.create(),
       busy: false,
@@ -303,7 +306,10 @@ export function direct(signal: (packet: any) => void) {
               throw Error();
             const bytes = new Uint8Array(data);
             if (s.writer) await s.writer.write(bytes);
-            else s.chunks.push(bytes);
+            else {
+              s.chunks.push(bytes);
+              if (s.chunks.length >= 64) s.blocks.push(new Blob(s.chunks.splice(0)));
+            }
             s.hash.update(bytes);
             s.pos += bytes.length;
             progress(s);
@@ -344,7 +350,8 @@ export function direct(signal: (packet: any) => void) {
               await s.writer.close();
               s.writer = undefined;
             } else {
-              s.url = URL.createObjectURL(new Blob(s.chunks));
+              s.url = URL.createObjectURL(new Blob([...s.blocks, ...s.chunks]));
+              s.chunks.length = s.blocks.length = 0;
               const a = s.el<HTMLAnchorElement>("#save-direct");
               a.href = s.url;
               a.download = s.name;
