@@ -853,9 +853,7 @@ export async function workspace(s: any) {
   }
   function action(id: string) {
     if (id === "requests") {
-      void friendRequests(joined)
-        .finally(() => void box.pump(true).catch(() => {}))
-        .catch(err);
+      void friendRequests(joined, () => void box.pump(true).catch(() => {})).catch(err);
       return;
     }
     closeMenu();

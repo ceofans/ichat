@@ -205,7 +205,10 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
         RETURNING target`, [randomUUID(),account,target,pair]);
       return r.rows[0]?.target;
     }, "invites");
-    if (target) notify([target]);
+    if (target) {
+      notify([target]);
+      notifyPush([target]);
+    }
     return {sent: true};
   }
   if (action === "accept" || action === "decline") {
@@ -223,7 +226,10 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
       const id = await connectFriends(db, request.sender, account);
       return {id, sender:request.sender};
     }, "invites");
-    if (result.id) notify([account,result.sender]);
+    if (result.id) {
+      notify([account,result.sender]);
+      notifyPush([result.sender]);
+    }
     return result.id ? {id:result.id} : {};
   }
   if (action === "group") {

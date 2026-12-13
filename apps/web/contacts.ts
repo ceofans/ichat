@@ -307,9 +307,13 @@ export async function invitePanel(joined: (id: string) => void, myUid?: number) 
     }
   };
 }
-export async function friendRequests(joined: (id: string) => void) {
+export async function friendRequests(
+  joined: (id: string) => void,
+  onChanged?: () => void,
+) {
   const p = panel("新的朋友", '<div class="panel-card" id="requests"></div><p role="status"></p>');
   const list = p.el<HTMLElement>("#requests");
+  p.dialog.addEventListener("close", () => onChanged?.(), { once: true });
   async function refresh() {
     const { requests } = await api("rooms/requests");
     list.replaceChildren();
@@ -320,20 +324,33 @@ export async function friendRequests(joined: (id: string) => void) {
       const name = document.createElement("span");
       name.textContent = item.name ? item.name + " · " + item.uid : "账号 " + item.uid;
       row.append(name);
-      for (const [action,label] of [["accept","接受"],["decline","拒绝"]]) {
+      const actions = document.createElement("span");
+      actions.className = "voice-actions";
+      for (const [action, label, cls] of [
+        ["accept", "接受", "primary"],
+        ["decline", "拒绝", "soft-btn"],
+      ]) {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "soft-btn";
+        button.className = cls;
         button.textContent = label;
         button.onclick = async () => {
           try {
             const result = await api("rooms/" + action, { id: item.id });
-            if (result.id) { p.close(); joined(result.id); }
-            else await refresh();
-          } catch (error) { p.el('[role="status"]').textContent = error.message; }
+            if (result.id) {
+              p.close();
+              joined(result.id);
+            } else {
+              await refresh();
+              onChanged?.();
+            }
+          } catch (error: any) {
+            p.el('[role="status"]').textContent = error.message;
+          }
         };
-        row.append(button);
+        actions.append(button);
       }
+      row.append(actions);
       list.append(row);
     }
   }
