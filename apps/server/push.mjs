@@ -193,7 +193,7 @@ export async function deliver() {
   }
 }
 
-export function notifyPush(accounts) {
+export function notifyPush(accounts, body = "你有一条新消息") {
   if (!Array.isArray(accounts) || !accounts.length) return;
   const targets = [...new Set(accounts)];
   void (async () => {
@@ -209,7 +209,7 @@ export function notifyPush(accounts) {
       const payload = JSON.stringify({
         type: "message",
         title: "iChat",
-        body: "你有一条新消息",
+        body,
       });
       await Promise.allSettled(
         rows.map(async (row) => {

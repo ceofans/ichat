@@ -207,7 +207,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
     }, "invites");
     if (target) {
       notify([target]);
-      notifyPush([target]);
+      notifyPush([target], "你收到一条新的好友申请");
     }
     return {sent: true};
   }
@@ -228,7 +228,7 @@ export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
     }, "invites");
     if (result.id) {
       notify([account,result.sender]);
-      notifyPush([result.sender]);
+      notifyPush([result.sender], "对方已通过你的好友申请");
     }
     return result.id ? {id:result.id} : {};
   }

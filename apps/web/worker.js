@@ -162,9 +162,12 @@ self.addEventListener("notificationclick", (event) => {
         includeUncontrolled: true,
       });
       for (const c of list) {
+        const u = new URL(c.url);
         if (
-          new URL(c.url).pathname === targetPath ||
-          (targetPath === "/" && new URL(c.url).origin === self.location.origin)
+          u.pathname === targetPath ||
+          (targetPath === "/" &&
+            u.origin === self.location.origin &&
+            !u.pathname.startsWith("/admin"))
         ) {
           return c.focus();
         }
