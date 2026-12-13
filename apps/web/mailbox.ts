@@ -166,6 +166,7 @@ export async function mailbox(
     "内测用户 " + s.account.slice(0, 4);
   let avatar: string | null = (await read("meta", "avatar")) || null;
   let rooms: Room[] = (await read("meta", "rooms")) || [];
+  let pendingRequests = 0;
   let status = "正在联机…",
     published = false,
     stopped = false;
@@ -248,6 +249,7 @@ export async function mailbox(
     if (changed && rooms.some((room) => verifyChanges(room).length))
       recoverPending = true;
     rooms = data.rooms;
+    pendingRequests = Number(data.pendingRequests || 0);
     for (const r of rooms)
       for (const m of r.members) {
         if (m.account === s.account && m.avatar && !avatar) {
@@ -732,6 +734,9 @@ export async function mailbox(
   return {
     get rooms() {
       return rooms;
+    },
+    get pendingRequests() {
+      return pendingRequests;
     },
     get unread() {
       return index.unread;

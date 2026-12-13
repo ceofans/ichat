@@ -43,15 +43,21 @@ async function connectFriends(db, owner, account) {
 export async function roomsApi(action, method, b, s, notify, ttl, phoneTag) {
   const account = s.account;
   if (action === "list" && method === "GET") {
-    const { rows } = await pool.query(
-      `SELECT r.id,r.title,r.owner,r.direct,json_agg(json_build_object(
-      'account',m.account,'uid',a.uid,'name',p.alias,'avatar',p.avatar,'key',p.public_key,'fingerprint',p.fingerprint,'device',p.device) ORDER BY m.account) members
-      FROM chat_members mine JOIN chat_rooms r ON r.id=mine.room JOIN chat_members m ON m.room=r.id
-      LEFT JOIN auth_accounts a ON a.account=m.account
-      LEFT JOIN chat_profiles p ON p.account=m.account WHERE mine.account=$1 GROUP BY r.id ORDER BY r.id`,
-      [account],
-    );
-    return { rooms: rows };
+    const [{ rows }, { rows: reqRows }] = await Promise.all([
+      pool.query(
+        `SELECT r.id,r.title,r.owner,r.direct,json_agg(json_build_object(
+        'account',m.account,'uid',a.uid,'name',p.alias,'avatar',p.avatar,'key',p.public_key,'fingerprint',p.fingerprint,'device',p.device) ORDER BY m.account) members
+        FROM chat_members mine JOIN chat_rooms r ON r.id=mine.room JOIN chat_members m ON m.room=r.id
+        LEFT JOIN auth_accounts a ON a.account=m.account
+        LEFT JOIN chat_profiles p ON p.account=m.account WHERE mine.account=$1 GROUP BY r.id ORDER BY r.id`,
+        [account],
+      ),
+      pool.query(
+        "SELECT count(*)::int AS n FROM friend_requests WHERE target=$1 AND status='pending'",
+        [account],
+      ),
+    ]);
+    return { rooms: rows, pendingRequests: reqRows[0]?.n || 0 };
   }
   if (action === "requests" && method === "GET") {
     const {rows} = await pool.query(`SELECT f.id,a.uid,p.alias AS name FROM friend_requests f

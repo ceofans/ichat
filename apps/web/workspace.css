@@ -612,10 +612,27 @@ html:has(.launch-screen), body:has(.launch-screen) {
   padding-bottom: env(safe-area-inset-bottom);
 }
 .tabs button {
+  position: relative;
   min-height: 52px;
   padding: 5px 4px;
   color: #6b6b6b;
   transition: color 0.15s ease, transform 0.12s ease;
+}
+.tab-badge {
+  position: absolute;
+  top: 4px;
+  right: calc(50% - 22px);
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: #fa5151;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .tabs button:active {
   transform: scale(0.94);
@@ -1101,6 +1118,9 @@ html:has(.launch-screen), body:has(.launch-screen) {
   border: 0;
   text-align: left;
   background: #ffffff;
+}
+.contact-tools .count {
+  margin-left: auto;
 }
 .contact-tools button + button {
   border-top: 1px solid #f0f0f0;

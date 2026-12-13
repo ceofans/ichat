@@ -678,7 +678,13 @@ export async function workspace(s: any) {
     } else {
       if (tab === "contacts")
         html =
-          '<div class="contact-tools"><button data-action="requests">新的朋友</button><button data-action="friend">' +
+          '<div class="contact-tools"><button data-action="requests">' +
+          icon("bell") +
+          "<span>新的朋友</span>" +
+          (box.pendingRequests
+            ? '<b class="count">' + box.pendingRequests + "</b>"
+            : "") +
+          '</button><button data-action="friend">' +
           icon("me") +
           '添加好友 / 我的二维码</button><button data-action="group">' +
           icon("users") +
@@ -733,7 +739,19 @@ export async function workspace(s: any) {
         return box.markRead(r.id).then(paint);
     }).catch(err);
     updateDraft();
-    const n = box.unread;
+    const contactsTab = q("contacts");
+    let badge = contactsTab.querySelector<HTMLElement>(".tab-badge");
+    if (box.pendingRequests > 0) {
+      if (!badge) {
+        badge = document.createElement("b");
+        badge.className = "tab-badge";
+        contactsTab.append(badge);
+      }
+      badge.textContent = String(box.pendingRequests);
+    } else if (badge) {
+      badge.remove();
+    }
+    const n = box.unread + box.pendingRequests;
     try {
       (n
         ? (navigator as any).setAppBadge?.(n)
@@ -834,7 +852,12 @@ export async function workspace(s: any) {
     f.click();
   }
   function action(id: string) {
-    if (id === "requests") { void friendRequests(joined).catch(err); return; }
+    if (id === "requests") {
+      void friendRequests(joined)
+        .finally(() => void box.pump(true).catch(() => {}))
+        .catch(err);
+      return;
+    }
     closeMenu();
     if (id === "scan") {
       if (demo)
